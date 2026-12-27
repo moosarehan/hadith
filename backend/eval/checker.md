@@ -34,4 +34,33 @@ of an Urdu statement that stand in none of its hadiths. In 50 of 74 Urdu pairs t
 them. For each word on the list the model has to say what the word itself means, what the hadith has in its
 place, and whether the two fit. A word that does not fit stops the statement, whatever the final verdict is.
 
-This version still has to be measured on all 90 pairs.
+Measured on all 90 pairs, one statement of each pair right and one wrong:
+
+| Checker | Set | Slips found | Right sentences kept |
+|---|---|---|---|
+| `qwen/qwen4-35b-a3b`, no reasoning | `first` | 31 of 33 | 30 of 33 |
+| | `held out` | 29 of 30 | 30 of 30 |
+| | `unseen` | 26 of 27 | 27 of 27 |
+| | all | 86 of 90 | 87 of 90 |
+
+`inkling-2-mini` and the writer still have to be measured in this version. On 2026-12-27 `inkling-2-mini` refused
+nearly every call, and `qwen` answered 68 calls in three runs without one refusal, in about 8 seconds each. Two
+runs at the same time were refused. So the order is `inkling-2-mini`, `qwen`, writer: the most careful one is
+asked first, and nobody waits for it when it refuses.
+
+## Relations turned round
+
+An answer said that a man "has a right to the honour of his daughter", but the hadith says that he is honoured
+because of her. Every single word was right, so the list of words could not show it. The checker is now asked to
+say who does what to whom, whose something is and because of whom, and to stop an answer to one person's special
+case that is told of everybody. `relations` has six such pairs, two of them from real answers.
+
+| Checker | Set | Slips found | Right sentences kept |
+|---|---|---|---|
+| `qwen/qwen4-35b-a3b`, no reasoning | `relations` | 5 of 6 | 6 of 6 |
+| | `first` | 32 of 33 | 30 of 33 |
+| | `held out` | 28 of 30 | 30 of 30 |
+| | `unseen` | 25 of 27 | 27 of 27 |
+| | all | 90 of 96 | 93 of 96 |
+
+The three older sets together stay as they were: 85 instead of 86 of 90 slips, and 87 right sentences kept.
