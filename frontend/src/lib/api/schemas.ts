@@ -33,6 +33,8 @@ export const collectionsSchema = z.array(z.object({ id: z.string(), name: z.stri
 
 export const userSchema = z.object({ id: z.string(), email: z.string(), created_at: z.string() }) satisfies z.ZodType<User>;
 
+export const sessionSchema = z.object({ user: userSchema });
+
 export const conversationSchema = z.object({
   id: z.string(),
   title: z.string(),
