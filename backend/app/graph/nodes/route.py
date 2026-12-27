@@ -33,6 +33,9 @@ async def route(state: ChatState, deps: GraphDeps) -> dict:
     try:
         decision = await deps.llm.structured("route", data, RouteDecision)
     except AppError:
+        if parsed.references:
+            # The user named the hadith, so no search is needed to find it.
+            return {"route": "exact_lookup", "explain": True}
         logger.warning("router failed; using hadith_topic")
         decision = RouteDecision(route="hadith_topic")
     chosen = decision.route
