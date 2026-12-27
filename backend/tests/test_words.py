@@ -39,6 +39,9 @@ def test_a_word_that_only_looks_alike_is_found(roman, urdu):
     ("کسی کی تحقیر نہ کرو؛ اللہ صورتوں اور اموال کو نہیں دیکھتا۔", "Kisi ki tehqeer na karo; Allah sooraton aur amwaal ko nahi dekhta."),
     # Words with two readings
     ("عمر رضی اللہ عنہ کی عمر لمبی ہوئی۔", "Umar razi Allahu anhu ki umr lambi hui."),
+    ("وہ دوسروں کو کشتی میں گرا دے، اور نوح کی کشتی۔", "Woh doosron ko kushti mein gira de, aur Nooh ki kashti."),
+    ("سبیعہ بنت حارث اور خولہ کو ان کا کفو ملا۔", "Subaia bint Haris aur Khawla ko un ka kufu mila."),
+    ("صحابة نے کہا: پہلوان وہ ہے۔", "Sahaba ne kaha: pehelwan woh hai."),
     ("اس طرح اس نے کہا کہ میں روزے سے ہوں۔", "Is tarah us ne kaha ke main roze se hoon."),
     ("جو لوگ مسجد میں ہوں، وہ بھائی بن جائیں۔", "Jo log masjid mein hon, woh bhai ban jayein."),
     ("کیا اللہ کی قسم تین قسم کے لوگ آئے؟", "Kya Allah ki qasam teen qism ke log aaye?"),
