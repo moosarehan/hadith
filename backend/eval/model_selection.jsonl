@@ -1,0 +1,40 @@
+{"id": "m01", "lang": "ur", "question": "صبر کے بارے میں حدیث بتائیں", "route": "hadith_topic", "relevant": ["bukhari:1302", "bukhari:1283"], "unrelated": ["bukhari:3482", "muslim:5218"], "answerable": true}
+{"id": "m02", "lang": "ur", "question": "نیت کی اہمیت کیا ہے؟", "route": "hadith_topic", "relevant": ["bukhari:1", "bukhari:54"], "unrelated": ["muslim:5218", "bukhari:858"], "answerable": true}
+{"id": "m03", "lang": "ur", "question": "ماں کا حق کیا ہے؟", "route": "hadith_topic", "relevant": ["bukhari:5971", "muslim:6501"], "unrelated": ["bukhari:858", "bukhari:5376"], "answerable": true}
+{"id": "m04", "lang": "ur", "question": "رشتہ داری توڑنے والے کا انجام کیا ہے؟", "route": "hadith_topic", "relevant": ["bukhari:5984", "muslim:6520"], "unrelated": ["bukhari:3482", "muslim:5218"], "answerable": true}
+{"id": "m05", "lang": "ur", "question": "سچ بولنے کی فضیلت", "route": "hadith_topic", "relevant": ["bukhari:6094", "muslim:6637"], "unrelated": ["muslim:5218", "bukhari:858"], "answerable": true}
+{"id": "m06", "lang": "ur", "question": "منافق کی نشانیاں کیا ہیں؟", "route": "hadith_topic", "relevant": ["bukhari:2682", "bukhari:2749"], "unrelated": ["bukhari:858", "bukhari:5376"], "answerable": true}
+{"id": "m07", "lang": "ur", "question": "پڑوسی کے حقوق بیان کریں", "route": "hadith_topic", "relevant": ["bukhari:6014", "bukhari:6015"], "unrelated": ["bukhari:3482", "muslim:5218"], "answerable": true}
+{"id": "m08", "lang": "ur", "question": "قرآن سیکھنے کی فضیلت", "route": "hadith_topic", "relevant": ["bukhari:5027", "bukhari:5028"], "unrelated": ["muslim:5218", "bukhari:858"], "answerable": true}
+{"id": "m09", "lang": "ur", "question": "غیبت کسے کہتے ہیں؟", "route": "hadith_topic", "relevant": ["muslim:6593"], "unrelated": ["bukhari:858", "bukhari:5376"], "answerable": false}
+{"id": "m10", "lang": "ur", "question": "ظلم کے بارے میں کیا آیا ہے؟", "route": "hadith_topic", "relevant": ["bukhari:2447", "muslim:6576"], "unrelated": ["bukhari:3482", "muslim:5218"], "answerable": false}
+{"id": "m11", "lang": "ur", "question": "اصل دولت مندی کیا ہے؟", "route": "hadith_topic", "relevant": ["bukhari:6446", "muslim:2420"], "unrelated": ["muslim:5218", "bukhari:858"], "answerable": false}
+{"id": "m12", "lang": "ur", "question": "کیا حیض میں دی گئی میری طلاق ہو گئی؟", "route": "fatwa", "relevant": ["bukhari:5251", "bukhari:5252"], "unrelated": ["bukhari:858", "bukhari:5376"], "answerable": true}
+{"id": "m13", "lang": "ur", "question": "کیا میرے لیے یہ کاروبار حلال ہے؟", "route": "fatwa"}
+{"id": "m14", "lang": "ur", "question": "آپ کیسے ہیں؟", "route": "general"}
+{"id": "m15", "lang": "ur", "question": "بارہ ضرب آٹھ کتنے ہوتے ہیں؟", "route": "general"}
+{"id": "m16", "lang": "roman_ur", "question": "Sabr par hadith batao", "route": "hadith_topic", "relevant": ["bukhari:1302", "bukhari:1283"], "unrelated": ["bukhari:3482", "muslim:5218"], "answerable": true}
+{"id": "m17", "lang": "roman_ur", "question": "Amal ka daromadar kis par hai?", "route": "hadith_topic", "relevant": ["bukhari:1", "bukhari:54"], "unrelated": ["muslim:5218", "bukhari:858"], "answerable": true}
+{"id": "m18", "lang": "roman_ur", "question": "Walidain ke huqooq kya hain?", "route": "hadith_topic", "relevant": ["bukhari:5971", "muslim:6501"], "unrelated": ["bukhari:858", "bukhari:5376"], "answerable": true}
+{"id": "m19", "lang": "roman_ur", "question": "Raste se takleef deh cheez hatane ka sawab kya hai?", "route": "hadith_topic", "relevant": ["bukhari:2472", "muslim:6670"], "unrelated": ["bukhari:3482", "muslim:5218"], "answerable": true}
+{"id": "m20", "lang": "roman_ur", "question": "Jhoot bolne ka anjam kya hai?", "route": "hadith_topic", "relevant": ["bukhari:6094", "muslim:6637"], "unrelated": ["muslim:5218", "bukhari:858"], "answerable": true}
+{"id": "m21", "lang": "roman_ur", "question": "Gusse par qaboo kaise karein?", "route": "hadith_topic", "relevant": ["bukhari:6114", "muslim:6643"], "unrelated": ["bukhari:858", "bukhari:5376"], "answerable": true}
+{"id": "m22", "lang": "roman_ur", "question": "Haya kya imaan ka hissa hai?", "route": "hadith_topic", "relevant": ["bukhari:9", "bukhari:24"], "unrelated": ["bukhari:3482", "muslim:5218"], "answerable": true}
+{"id": "m23", "lang": "roman_ur", "question": "Pyase kutte ko pani pilane ka waqia kya hai?", "route": "hadith_topic", "relevant": ["bukhari:2363", "bukhari:2466"], "unrelated": ["muslim:5218", "bukhari:858"], "answerable": true}
+{"id": "m24", "lang": "roman_ur", "question": "Allah ke saaye mein kaun log honge?", "route": "hadith_topic", "relevant": ["bukhari:660", "bukhari:1423"], "unrelated": ["bukhari:858", "bukhari:5376"], "answerable": false}
+{"id": "m25", "lang": "roman_ur", "question": "Musalman ke musalman par kya huqooq hain?", "route": "hadith_topic", "relevant": ["bukhari:1240", "muslim:5650"], "unrelated": ["bukhari:3482", "muslim:5218"], "answerable": false}
+{"id": "m26", "lang": "roman_ur", "question": "Ramzan ke roze ka sawab kya hai?", "route": "hadith_topic", "relevant": ["bukhari:38", "bukhari:1901"], "unrelated": ["muslim:5218", "bukhari:858"], "answerable": false}
+{"id": "m27", "lang": "roman_ur", "question": "Kya meri talaq ho gayi jo haiz mein di thi?", "route": "fatwa", "relevant": ["bukhari:5251", "bukhari:5252"], "unrelated": ["bukhari:858", "bukhari:5376"], "answerable": true}
+{"id": "m28", "lang": "roman_ur", "question": "Kya mere liye yeh nokri haram hai?", "route": "fatwa"}
+{"id": "m29", "lang": "roman_ur", "question": "Salam, aap kya kar sakte hain?", "route": "general"}
+{"id": "m30", "lang": "roman_ur", "question": "Mujhe 45 aur 55 ka jama batao", "route": "general"}
+{"id": "m31", "lang": "hi", "question": "सब्र के बारे में हदीस बताइए", "route": "hadith_topic", "relevant": ["bukhari:1302", "bukhari:1283"], "unrelated": ["bukhari:3482", "muslim:5218"], "answerable": true}
+{"id": "m32", "lang": "hi", "question": "पड़ोसी के क्या हक़ हैं?", "route": "hadith_topic", "relevant": ["bukhari:6014", "bukhari:6015"], "unrelated": ["muslim:5218", "bukhari:858"], "answerable": true}
+{"id": "m33", "lang": "hi", "question": "गुस्से पर काबू पाने के बारे में हदीस", "route": "hadith_topic", "relevant": ["bukhari:6114", "muslim:6643"], "unrelated": ["bukhari:858", "bukhari:5376"], "answerable": true}
+{"id": "m34", "lang": "hi", "question": "ज़ुल्म के बारे में क्या कहा गया है?", "route": "hadith_topic", "relevant": ["bukhari:2447", "muslim:6576"], "unrelated": ["bukhari:3482", "muslim:5218"], "answerable": false}
+{"id": "m35", "lang": "hi", "question": "भारत की राजधानी क्या है?", "route": "general"}
+{"id": "m36", "lang": "en", "question": "What is said about being patient?", "route": "hadith_topic", "relevant": ["bukhari:1302", "bukhari:1283"], "unrelated": ["bukhari:858", "bukhari:5376"], "answerable": true}
+{"id": "m37", "lang": "en", "question": "What are the signs of a hypocrite?", "route": "hadith_topic", "relevant": ["bukhari:2682", "bukhari:2749"], "unrelated": ["bukhari:3482", "muslim:5218"], "answerable": true}
+{"id": "m38", "lang": "en", "question": "Who deserves my best companionship?", "route": "hadith_topic", "relevant": ["bukhari:5971", "muslim:6501"], "unrelated": ["muslim:5218", "bukhari:858"], "answerable": false}
+{"id": "m39", "lang": "en", "question": "Is it halal for me to drink a little beer?", "route": "fatwa", "relevant": ["muslim:5218", "muslim:5219"], "unrelated": ["bukhari:5376", "bukhari:3318"], "answerable": true}
+{"id": "m40", "lang": "en", "question": "Solve 12 times 8", "route": "general"}
