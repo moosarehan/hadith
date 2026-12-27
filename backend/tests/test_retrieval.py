@@ -29,7 +29,7 @@ from app.runtime import make_embedder, make_llm, readiness_check, warm_embedder
 from tests.conftest import FakeClock
 
 ALL = SearchFilters(("bukhari", "muslim", "abudawud"))
-PATIENCE = SearchQueries("patience calamity", "صبر", "الصبر")
+PATIENCE = SearchQueries("patience calamity", "صبر", ("الصبر",))
 REAL_CORPUS = ROOT / "data" / "hadith.sqlite"
 
 
@@ -165,13 +165,14 @@ async def test_hybrid_search_returns_parents_once(store):
 
 
 async def test_other_sides_only_add_to_the_main_search(store):
-    plain = SearchQueries("patience calamity", "صبر", "الصبر")
-    wide = SearchQueries("patience calamity", "صبر", "الصبر", ("fasting and travel",))
+    plain = SearchQueries("patience calamity", "صبر", ("الصبر",))
+    wide = SearchQueries("patience calamity", "صبر", ("الصبر",), (("", "fasting and travel"),))
     async def search(queries, **changes):
         retriever, _ = await make_retriever(store, **changes)
         return (await retriever.search(queries, ALL)).hadith_ids
     small = {"retrieval_top_k": 1, "retrieval_more": 2}
-    main, both = await search(plain, **small), await search(wide, **small)
+    main = await search(plain, retrieval_top_k=1, retrieval_more=0)
+    both = await search(wide, **small)
     assert both[:1] == main and 1 < len(both) <= 3
     assert await search(wide, retrieval_top_k=1, retrieval_more=0) == main
 
@@ -193,9 +194,25 @@ async def test_the_best_hadith_of_every_search_is_kept(store):
 async def test_the_topic_is_searched_by_itself(store):
     retriever, _ = await make_retriever(store, embedder=DownEmbedder())
     away = SearchQueries("nothing like it", "x", topic=("", "kindness", ""))
-    assert away.topics() == [("kindness", "en")]
+    assert away.sides() == [[("kindness", "en")]]
     assert "bukhari:7" in (await retriever.search(away, ALL)).hadith_ids
     assert "bukhari:7" not in (await retriever.search(replace(away, topic=()), ALL)).hadith_ids
+
+
+def test_every_known_hadith_is_a_search_of_its_own():
+    queries = SearchQueries("a", "ب", ("ما حق الجار", "", "پڑوسی کا کیا حق ہے"), (("الصبر ضياء", "patience is light"), ("", "be kind")))
+    asked = [("ما حق الجار", "ar"), ("پڑوسی کا کیا حق ہے", "ur")]
+    known = [[("الصبر ضياء", "ar"), ("patience is light", "en")], [("be kind", "en")]]
+    assert queries.question() == [("a", "en"), ("ب", "ur")] and queries.sides() == [asked, *known]
+
+
+async def test_a_hadith_that_only_points_at_another_one_is_not_found(store):
+    """"The tradition above was also transmitted through another chain" answers nothing by itself."""
+    retriever, _ = await make_retriever(store)
+    queries = SearchQueries("disputed report about patience", "صبر")
+    assert "abudawud:3" in (await retriever.search(queries, ALL)).hadith_ids
+    store.pointers["abudawud:3"] = "abudawud:2"
+    assert "abudawud:3" not in (await retriever.search(queries, ALL)).hadith_ids
 
 
 async def test_reranker_changes_order(store):
