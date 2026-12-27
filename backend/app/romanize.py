@@ -43,6 +43,11 @@ _READINGS = tuple(
         ("تو", "tu", "", r"(?:نے|میرا|ہمارا)\b"),
         ("کیا", "kya", r"^|\b(?:کہ|اور|تو|پھر)", r"(?!گیا|جا|کرو)"),
         ("کیا", "kya", "", r"(?:چیز|کچھ|کیا|حال|مطلب|معنی|فرق)\b"),
+        ("کیا", "kya", "", r"(?:کہت|کہو|کہیں|کہوں|جانت|چاہت|سمجھت|فرمات|دیکھت|ہوتا|ہوتی|ہوگا|ہو گا)"),
+        # "He has done it" needs نے before it, "what is it" has none.
+        ("کیا", "kya", r"(?:^|\bکہ )(?:(?!\b(?:نے|کہ)\b).)*", r"(?:ہے|ہیں)(?:$| اور\b)"),
+        ("ابی", "Ubayy", "", r"بن\b"),
+        ("ابی", "Ubayy", r"\bعبداللہ بن", r"$|(?:نے|کو|کا|کی|کے|سے|پر|اور|بھی|منافق|جو|تھا)\b"),
         ("اس", "is", "", r"(?:طرح|لیے|لئے|وجہ|بات|حدیث|دنیا|سلسل|امت|دین|معامل|حالت|صورت|طریق|موقع|بارے|قدر|آیت|قرآن|کتاب)"),
         ("ان", "in", "", r"(?:احادیث|حدیثوں|دونوں|سب|تینوں|چاروں|باتوں|چیزوں|الفاظ|کلمات|آیات)\b"),
         ("بن", "ban", "", r"(?:جا(?:ئ|ت|ؤ|ن|\b)|گی|گئ|کر\b|سک|رہ|چک)"),
@@ -81,6 +86,7 @@ _PLAIN = {
 }  # fmt: skip
 _BLESSING = re.compile(r"صلی اللہ علیہ و ?(?:آلہ و ?)?سلم")
 _TOKEN = re.compile(r"\w+|\W+")
+_A_NAME_FOLLOWS = re.compile(r"\b(?:bin|bint|ibn) $", re.IGNORECASE)
 
 
 def _letters(text: str) -> str:
@@ -133,6 +139,8 @@ def spell(word: str) -> str:
         if word.startswith(prefix) and len(word) > len(prefix) + 2:
             rest = spell(word.removeprefix(prefix))
             return latin + rest[:1].upper() + rest[1:]
+    if word.startswith("بے") and (rest := _listed(word.removeprefix("بے"))):  # بےگناہ, without a space
+        return f"be{rest}"
     return letter_by_letter(word)
 
 
@@ -202,6 +210,8 @@ def _clause(text: str) -> str:
         else:
             before = " ".join("".join(tokens[:position]).split())
             after = " ".join("".join(tokens[position + 1 :]).split())
-            said += _in_context(tokens[position], before, after, said)
+            latin = _in_context(tokens[position], before, after, said)
+            # A listed word can also be a name: ثابت is "sabit" (proven), but "Hassan bin Sabit".
+            said += latin[:1].upper() + latin[1:] if _A_NAME_FOLLOWS.search(said) else latin
             position += 1
     return said
