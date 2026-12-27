@@ -123,6 +123,38 @@ def with_own_letters(text: str, language: str) -> str:
     return text.translate(_SAME_LETTERS.get(language, {}))
 
 
+_WITH_DOT = {"क": "ق", "ख": "خ", "ग": "غ", "ज": "ز", "फ": "ف", "ड": "ڑ", "ढ": "ڑھ"}
+_HINDI_LETTERS = {
+    "क": "ک", "ख": "کھ", "ग": "گ", "घ": "گھ", "ङ": "ن", "च": "چ", "छ": "چھ", "ज": "ج", "झ": "جھ", "ञ": "ن",
+    "ट": "ٹ", "ठ": "ٹھ", "ड": "ڈ", "ढ": "ڈھ", "ण": "ن", "त": "ت", "थ": "تھ", "द": "د", "ध": "دھ", "न": "ن",
+    "प": "پ", "फ": "پھ", "ब": "ب", "भ": "بھ", "म": "م", "य": "ی", "र": "ر", "ल": "ل", "व": "و", "श": "ش",
+    "ष": "ش", "स": "س", "ह": "ہ", "अ": "ا", "आ": "آ", "इ": "ا", "ई": "ای", "उ": "ا", "ऊ": "او", "ए": "ای",
+    "ऐ": "ای", "ओ": "او", "औ": "او", "ा": "ا", "ी": "ی", "ू": "و", "े": "ی", "ै": "ی", "ो": "و", "ौ": "و",
+    "ं": "ن", "ँ": "ن",
+}  # fmt: skip
+_AT_THE_END = {"े": "ے", "ै": "ے", "ं": "ں", "ँ": "ں"}
+_AFTER_A_VOWEL = {"ई": "ئی", "ए": "ئے", "ओ": "ؤ"}
+
+
+def in_urdu_letters(word: str) -> str:
+    """A word with Hindi letters in it, spelled in Urdu: "मत" is "مت". Short vowels are not written.
+
+    Urdu has several letters for one sound, so look the result up before using it.
+    """
+    word = unicodedata.normalize("NFD", word)
+    for letter, urdu in _WITH_DOT.items():
+        word = word.replace(letter + "\u093c", urdu)
+    word = unicodedata.normalize("NFC", word)
+    last = len(word) - 1
+    letters = [
+        _AT_THE_END[c] if n == last and c in _AT_THE_END
+        else _AFTER_A_VOWEL[c] if n and c in _AFTER_A_VOWEL
+        else _HINDI_LETTERS.get(c, "" if _DEVANAGARI.match(c) else c)
+        for n, c in enumerate(word)
+    ]  # fmt: skip
+    return "".join(letters)
+
+
 def foreign_words(text: str, language: str, allowed: str = "") -> list[str]:
     """Words with a letter of another script. Words that stand in `allowed` are fine."""
     own = (_SCRIPT_NAMES[expected_script(language)], "COMBINING", "MODIFIER")
