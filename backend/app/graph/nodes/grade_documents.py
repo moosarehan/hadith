@@ -3,15 +3,15 @@
 import asyncio
 
 from app.db.hadith_store import Hadith
-from app.graph.evidence import numbered
+from app.graph.evidence import ANSWERS, numbered
 from app.graph.state import ChatState, GraphDeps, asked
 from app.llm.schemas import DocumentGrades
 
 
 def decide(grades: list[str], sufficient: bool) -> str:
-    if "relevant" in grades and sufficient:
+    if sufficient and any(grade in ANSWERS for grade in grades):
         return "correct"
-    if "relevant" in grades or "partial" in grades:
+    if any(grade in ANSWERS or grade == "partial" for grade in grades):
         return "ambiguous"
     return "incorrect"
 
@@ -48,17 +48,18 @@ async def grade_documents(state: ChatState, deps: GraphDeps) -> dict:
     rows = earlier + [{"hadith_id": i, "grade": given.get(i, "irrelevant")} for i in ids]
     by_grade = {
         grade: [row["hadith_id"] for row in rows if row["grade"] == grade]
-        for grade in ("relevant", "partial", "irrelevant")
+        for grade in (*ANSWERS, "partial", "irrelevant")
     }
-    kept_ids = by_grade["relevant"] + by_grade["partial"]
+    answering = [i for grade in ANSWERS for i in by_grade[grade]]
+    kept_ids = answering + by_grade["partial"]
     # The grader easily takes a coin for a cryptocurrency, and now and then it overlooks a mention.
-    # So the router tells whether the topic is modern. The list counts if no hadith is fully relevant.
+    # So the router tells whether the topic is modern. The list counts if no hadith answers the question.
     named_before = bool(earlier) and state["topic_named"]
     mentioned = {hadith_id for _, found, _ in results for hadith_id in found} & set(kept_ids)
-    named = not state["modern"] and bool(named_before or by_grade["relevant"] or mentioned)
+    named = not state["modern"] and bool(named_before or answering or mentioned)
     missing = dict.fromkeys(r.missing.strip() for _, _, r in results if not r.sufficient)
     # With this many good hadiths, a further search could not change what the writer is given.
-    enough = len(by_grade["relevant"]) >= deps.settings.max_evidence
+    enough = len(answering) >= deps.settings.max_evidence
     return {
         "document_grades": rows,
         "kept_ids": kept_ids,
