@@ -13,7 +13,9 @@ class ContextualizedQuestion(BaseModel):
     # The model leaves out what the schema does not require, so it is asked for every field.
     model_config = ConfigDict(
         json_schema_extra={
-            "required": ["earlier_topic", "hadith_positions", "standalone_question", "needs_clarification"]
+            "required": [
+                "earlier_topic", "hadith_positions", "asks_for", "standalone_question", "needs_clarification",
+            ]
         }
     )
 
@@ -21,6 +23,7 @@ class ContextualizedQuestion(BaseModel):
     hadith_positions: list[int] = Field(
         default_factory=list, description="positions of the shown hadiths that the message is about"
     )
+    asks_for: Literal["explanation", "something_else"] = "something_else"
     standalone_question: str
     needs_clarification: bool = False
     clarifying_question: str = ""
@@ -100,6 +103,19 @@ class Draft(BaseModel):
     """An empty list means: the supplied hadiths do not answer the question."""
 
     statements: list[Statement]
+
+
+class Explanation(Draft):
+    """The first two fields make the model take the hadith apart before it writes. Nobody else reads them."""
+
+    model_config = ConfigDict(json_schema_extra={"required": ["parts", "hard_words", "statements"]})
+
+    parts: str = Field(
+        "", description="what the hadith says, part by part in its order, in short English: '1. ... 2. ...'"
+    )
+    hard_words: str = Field(
+        "", description="words of the hadith that a child of twelve may not know, as 'word = plain meaning; ...'"
+    )
 
 
 class RepairedStatement(Statement):
