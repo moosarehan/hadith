@@ -10,6 +10,7 @@ from app.retrieval.words import RARE
 
 MAX_TERMS = 40
 RARE_ENGLISH = 30  # passages
+COMMON = 6000  # a word in more passages, such as "the Messenger" or "in", only slows the search down
 _CHUNKS_PER_HADITH = 3
 _ENGLISH_STOPWORDS = frozenset(
     "a about an and are as at be by did do does for from had has have hadith hadiths how i in is"
@@ -28,6 +29,8 @@ def match_expression(query: str, lang: str, store: HadithStore | None = None) ->
     if lang == "en":
         terms = [term for term in terms if term not in _ENGLISH_STOPWORDS] or terms
         terms += [word.replace("-", "") for word in re.findall(r"\w+-\w+", query.lower())]
+    elif store:
+        terms = [term for term in terms if store.vocabulary.count(term, lang) <= COMMON] or terms
     terms = terms[:MAX_TERMS]
     if store:
         terms = [form for term in terms for form in (term, *_other_forms(term, lang, store))]
