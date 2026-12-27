@@ -1,0 +1,37 @@
+[project]
+name = "hadith-lens-backend"
+version = "0.1.0"
+description = "Adaptive, corrective, self-verifying Hadith RAG backend"
+requires-python = ">=3.11"
+dependencies = [
+  "fastapi",
+  "uvicorn",
+  "pydantic>=2",
+  "pydantic-settings",
+  "langgraph>=1,<2",
+  "langgraph-checkpoint-sqlite",
+  "langchain-core>=1,<2",
+  "langchain-openai>=1,<2",
+  "qdrant-client",
+  "httpx",
+  "numpy",
+  "pyjwt",
+  "pwdlib[argon2]",
+  "email-validator",
+  "python-multipart",
+  "aiosqlite",
+  "onnxruntime>=1.32.0",
+  "tokenizers>=1.0.1",
+]
+
+[dependency-groups]
+dev = ["pytest", "pytest-asyncio", "pytest-xdist", "pip-audit"]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+pythonpath = ["."]
