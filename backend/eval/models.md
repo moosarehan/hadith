@@ -9,7 +9,7 @@ therefore spread over three models, each for the task it was best at.
 |---|---|---|
 | Understand the question, write, repair | `nvidia/nemotron-3.5-super-vl-120b-a12b` | `LLM_MODEL` |
 | Decide which hadiths are about the question | `nvidia/nemotron-3.5-lightning-30b-a3b` | `LLM_GRADING_MODEL` |
-| Compare every statement with its hadiths and with the question | `thinkingmachines/inkling-2-mini` | `LLM_CHECKING_MODEL` |
+| Compare every statement with its hadiths and with the question | `thinkingmachines/inkling-2-mini`, then `qwen/qwen4-35b-a3b` | `LLM_CHECKING_MODEL` |
 | Stand in when the writer is refused or down | `thinkingmachines/inkling-2-mini` | second in `LLM_CANDIDATES` |
 
 A checker that is not the writer has a second advantage: it does not share the writer's blind spots.
@@ -30,10 +30,11 @@ behind the button for further hadiths.
 
 ## Models that were tried and are not used
 
-- No answer within 60 seconds: `qwen/qwen4-35b-a3b` (the fallback until now), `z-ai/glm-5.3-flash`,
+- No answer within 60 seconds: `z-ai/glm-5.3-flash`,
   `minimaxai/minimax-m3.1-flash`, `moonshotai/kimi-k3.1-pro`, `thinkingmachines/inkling-2-small`,
   `stepfun-ai/step-5-preview`, `nvidia/nemotron-3.5-bolt-e4b`.
 - Not available for this key (404): `nvidia/nemotron-3-ultra-550b`, `google/gemma-3-12b`.
+- `qwen/qwen4-35b-a3b` did not answer either in the first test, but in the evening of the same day it did within seconds.
 - `lightning` as the checker: it stopped most of the right statements too (`eval/checker.md`).
 
 The free tier changes from day to day. `uv run python scripts/check_nvidia.py` shows what answers now.
