@@ -13,6 +13,7 @@ from app.llm.provider import Llm
 from app.llm.schemas import StatementCheck, VerificationResult
 from app.retrieval.words import Vocabulary
 
+A_FEW_WORDS = 6
 AT_ONCE = 3  # with more statements in one request the model overlooks more
 UNCHECKED = "It could not be checked. Stay strictly within the cited hadiths."
 _MEANING = {
@@ -67,7 +68,8 @@ def _problem(check: StatementCheck) -> str:
     """The writer needs a sentence, but the model sometimes only repeats its verdict."""
     if check.verdict == "right":
         # The model reads over a slip that sounds right, but not when it looks at the word alone.
-        wrong = [w for w in check.new_words if not w.fits]
+        # What the hadith has in its place is a word. A whole sentence there is only a remark.
+        wrong = [w for w in check.new_words if not w.fits and len(w.hadith_has.split()) <= A_FEW_WORDS]
         return " ".join(f'"{w.word}" means "{w.english}", but the hadith says "{w.hadith_has}".' for w in wrong)
     text = check.correction.strip()
     return text if len(text.split()) > 3 else _MEANING[check.verdict]
