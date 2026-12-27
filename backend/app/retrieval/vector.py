@@ -38,6 +38,8 @@ class VectorSearch(Protocol):
     @property
     def available(self) -> bool: ...
 
+    def warm_up(self) -> None: ...
+
     async def count(self, collections: Sequence[str]) -> int: ...
 
     async def search(
@@ -52,6 +54,9 @@ class VectorIndex:
         self._client = client
         self._dimensions = dimensions
         self.name = collection_name(model, dimensions)
+
+    def warm_up(self) -> None:
+        """A Qdrant server looks after its own memory."""
 
     async def ensure_collection(self) -> None:
         if not await self._client.collection_exists(self.name):
