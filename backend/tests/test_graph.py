@@ -12,17 +12,21 @@ from langgraph.checkpoint.memory import InMemorySaver
 from app.api.chat import sse_event
 from app.api.schemas import HadithOut
 from app.config import Settings
+from app.corpus.citations import parse_references
 from app.errors import AppError, ProviderUnavailableError
 from app.graph.evidence import for_prompt, refine_evidence
 from app.graph.graph import build_graph
 from app.graph.intent import wants_explanation, wants_text_only
-from app.graph.nodes.generate import _GOES_ON
+from app.graph.nodes import generate as writing
+from app.graph.nodes import route as routing
+from app.graph.nodes.generate import _DAUGHTER, _GOES_ON
 from app.graph.nodes.grade_documents import decide
 from app.graph.nodes.verify import check_statement
 from app.graph.service import ChatService
 from app.graph.state import ChatState, GraphDeps, fresh_turn
 from app.llm.schemas import (
-    BestHadiths, ContextualizedQuestion, DocumentGrades, Draft, GeneralAnswer, KnownHadith, OwnWord, OwnWords, Repairs,
+    BestHadiths, ContextualizedQuestion, DocumentGrades, Draft, Explanation, GeneralAnswer, KnownHadith, LongExplanation,
+    OwnWord, OwnWords, Repairs,
     RewrittenQueries, RouteDecision, VerificationResult,
 )
 from app.retrieval.hybrid import RetrievalResult
@@ -116,6 +120,11 @@ class FakeLlm:
         return draft(PRAISED[data["answer_language"]], *(row["id"] for row in data["hadiths"]))
 
     explain = translate = generate
+
+    def explain_long(self, data):
+        numbers = range(1, data["most_steps"])
+        steps = [{"scene": n, "hadith_id": data["hadiths"][0]["id"], "text": f"Step {n} is told."} for n in numbers]
+        return LongExplanation.model_validate({"opening": "Step 0 is told.", "steps": steps[::-1]})
 
     def repair(self, data):
         return Repairs.model_validate({"statements": [s | {"text": s["text"]} for s in data["statements"]]})
@@ -445,6 +454,224 @@ async def test_only_direct_answers_are_compared_if_there_are_enough(make):
     # With too few of them the others are compared as well.
     given, chosen = await shown(direct[:2], [3, 2])
     assert set(given[:2]) == set(direct[:2]) and len(given) == 6 and chosen == [given[2], given[1]]
+
+
+async def test_a_long_story_is_explained_in_steps(make, monkeypatch):
+    h = make()
+    monkeypatch.setattr(writing, "LONG", 3)
+    monkeypatch.setattr(writing, "VERY_LONG", 10_000)
+    reply = await h.ask("explain bukhari 2")
+    assert [s.text for s in reply.answer] == [f"Step {n} is told." for n in range(writing.MOST_PARTS)]
+    assert "explain" not in h.llm.tasks()
+    # The writer gets the whole hadith, however long it is.
+    whole = h.llm.store.get_many(["bukhari:2"])[0]
+    assert h.llm.given("explain_long")[0]["hadiths"][0]["english"] == whole.text_en
+    monkeypatch.setattr(writing, "VERY_LONG", 3)
+    assert len((await make().ask("explain bukhari 2")).answer) == writing.MOST_STEPS
+
+
+async def test_a_long_story_in_the_wrong_language_is_written_again(make, monkeypatch):
+    monkeypatch.setattr(writing, "LONG", 3)
+    def story(text):
+        return LongExplanation.model_validate({
+            "opening": text, "steps": [{"scene": 1, "hadith_id": "bukhari:2", "text": text}]
+        })  # fmt: skip
+
+    drafts = [story("He told them all about the revelation."), story("انہوں نے وحی کا حال بتایا۔")]
+    h = make(llm=FakeLlm(explain_long=drafts))
+    await h.ask("بخاری 2 سمجھائیں")
+    first, second = h.llm.given("explain_long")[:2]
+    assert "feedback" not in first
+    assert "Urdu" in second["feedback"]
+
+
+async def test_a_long_story_without_its_end_is_written_again(make, monkeypatch):
+    monkeypatch.setattr(writing, "LONG", 3)
+    scenes = [f"{n}. Scene {n}." for n in range(1, 11)]
+    def story(*told):
+        steps = [{"scene": n, "hadith_id": "bukhari:2", "text": f"Event {n} is told."} for n in told]
+        return LongExplanation.model_validate({"scenes": scenes, "opening": "It is about him.", "steps": steps})
+
+    h = make(llm=FakeLlm(explain_long=[story(1, 2, 3), story(1, 5, 10)]))
+    reply = await h.ask("explain bukhari 2")
+    assert [s.text for s in reply.answer][-1] == "Event 10 is told."
+    assert "10. Scene 10." in h.llm.given("explain_long")[1]["feedback"]
+    # A story that is told to its end is written once.
+    h = make(llm=FakeLlm(explain_long=story(1, 9)))
+    await h.ask("explain bukhari 2")
+    assert len(h.llm.given("explain_long")) == 1
+
+
+def test_the_steps_of_a_story_stand_in_the_order_of_the_hadith(store):
+    short, long = store.get_many(["bukhari:2"])[0], replace(store.get_many(["bukhari:1"])[0], text_en=LONG_TEXT)
+    steps = [("bukhari:1", 9), ("bukhari:2", 0), ("bukhari:1", 0), ("bukhari:1", 2)]
+    story = LongExplanation.model_validate({
+        "opening": "opening", "steps": [{"hadith_id": i, "scene": n, "text": f"{i} {n}"} for i, n in steps]
+    })  # fmt: skip
+    told = writing._in_order(story, [short, long])
+    assert [s["text"] for s in told] == ["opening", "bukhari:1 2", "bukhari:1 9", "bukhari:2 0"]
+    assert [s["hadith_ids"] for s in told] == [["bukhari:1"]] * 3 + [["bukhari:2"]]
+
+
+def test_the_first_step_does_not_repeat_the_opening(store):
+    hadiths = [replace(store.get_many(["bukhari:1"])[0], text_en=LONG_TEXT)]
+    first, second = "لوگوں نے عائشہ رضی اللہ عنہا کے خلاف جھوٹی کہانی بنائی۔", "وہ بیمار ہو گئیں۔"
+    story = LongExplanation.model_validate({
+        "opening": "لوگوں نے عائشہ رضی اللہ عنہا کے خلاف جھوٹی باتیں پھیلائیں اور اللہ نے ان کی براءت بتائی۔",
+        "steps": [{"hadith_id": "bukhari:1", "scene": n, "text": t} for n, t in ((1, first), (4, second))],
+    })  # fmt: skip
+    assert [s["text"] for s in writing._in_order(story, hadiths)] == [story.opening, second]
+
+
+@pytest.mark.parametrize(("text", "language", "wrong"), [
+    ("اللہ پر وحی نازل ہوئی اور آپ نے اعلان کیا۔", "ur", True),
+    ("اللہ تعالیٰ پر یہ آیت نازل ہوئی۔", "ur", True),
+    ("अल्लाह पर वह्य नाज़िल हुई।", "hi", True),
+    ("The revelation came to Allah.", "en", True),
+    ("رسول اللہ ﷺ پر وحی نازل ہوئی۔", "ur", False),
+    ("رسول اللہ صلی اللہ علیہ وسلم پر وحی نازل ہوئی۔", "ur", False),
+    ("رسول اللہ پر وحی نازل ہوئی۔", "ur", False),
+    ("जब रसूल अल्लाह पर वही नाज़िल होती।", "hi", False),
+    ("وہ اللہ پر ایمان لائے۔", "ur", False),
+    ("The revelation came to Allah's Messenger.", "en", False),
+    ("The revelation came to the Prophet ﷺ from Allah.", "en", False),
+])  # fmt: skip
+def test_a_revelation_never_comes_to_allah(store, text, language, wrong):
+    found = check_statement(text, ["bukhari:1"], store.get_many(["bukhari:1"]), language)
+    assert any("revelation" in problem for problem in found) is wrong
+
+
+@pytest.mark.parametrize(("text", "language", "wrong"), [
+    ("یہ غیبت ہے چاہے وہ بات اس میں موجود ہو یا نہ ہو۔", "ur", True),
+    ("یہ غیبت ہے، بات سچ ہو یا نہ ہو۔", "ur", True),
+    ("यह ग़ीबत है चाहे वह बात सच हो या न हो।", "hi", True),
+    ("It is backbiting whether it is true or not.", "en", True),
+    ("اگر وہ بات اس میں ہو تو غیبت ہے، اگر نہ ہو تو بہتان۔", "ur", False),
+    ("جو چاہے روزہ رکھے۔", "ur", False),
+])  # fmt: skip
+def test_two_cases_are_not_thrown_together(store, text, language, wrong):
+    hadith = replace(store.get_many(["bukhari:1"])[0], text_en="If it is in him, it is one thing.", text_ur="اگر")
+    assert any("two cases" in p for p in check_statement(text, ["bukhari:1"], [hadith], language)) is wrong
+    either = replace(hadith, text_en="It is so, whether he likes it or not.")
+    assert not any("two cases" in p for p in check_statement(text, ["bukhari:1"], [either], language))
+
+
+def explained(*texts, words):
+    return Explanation.model_validate({
+        "statements": [{"text": t, "hadith_ids": ["bukhari:1"]} for t in texts],
+        "hard_words": [{"word": w, "meaning": m} for w, m in words.items()],
+    })  # fmt: skip
+
+
+def test_a_hard_word_is_explained_where_it_first_comes():
+    count = {"گناہ": 688}.get
+    known = lambda word: count(word, 0)  # noqa: E731
+    draft = explained(
+        "وہ یتیم کی کفالت کرتا ہے", "کفالت بڑا کام ہے، گناہ نہیں۔",
+        words={"کفالت": "بچے کی دیکھ بھال کرنا", "گناہ": "برا کام", "بہتان": "جھوٹا الزام"},
+    )  # fmt: skip
+    assert [s["text"] for s in writing._with_meanings(draft, "ur", known)] == [
+        "وہ یتیم کی کفالت کرتا ہے۔ کفالت کا مطلب ہے بچے کی دیکھ بھال کرنا۔",
+        "کفالت بڑا کام ہے، گناہ نہیں۔",  # everybody knows this one, and the third word is in no sentence
+    ]
+    # A meaning that uses the word itself, or another script, explains nothing.
+    bad = explained("He slandered him.", words={"slandered": "to say slandered things", "him": "وہ"})
+    assert writing._with_meanings(bad, "en", lambda word: 0)[0]["text"] == "He slandered him."
+    twice = explained("ایک دغاباز آیا۔", "یہ دغابازی ہے۔", words={"دغاباز": "دھوکا دینے والا", "دغابازی": "دھوکا دینا"})
+    assert writing._with_meanings(twice, "ur", known)[1]["text"] == "یہ دغابازی ہے۔"
+    told = explained("غیبت ایسی بات کہنا ہے جو اسے بری لگے۔", words={"غیبت": "ایسی بات کہنا جو اسے بری لگے"})
+    assert writing._with_meanings(told, "ur", known)[0]["text"] == "غیبت ایسی بات کہنا ہے جو اسے بری لگے۔"
+    good = explained("This is Slander.", words={"slander": "to say false things about somebody"})
+    text = writing._with_meanings(good, "en", lambda word: 0)[0]["text"]
+    assert text == 'This is Slander. "Slander" means to say false things about somebody.'
+
+
+async def test_a_word_explained_by_itself_is_written_again(make):
+    first = explained("ہر دغاباز کا جھنڈا ہوگا۔", words={"دغاباز": "جو کسی کے ساتھ دغا کرے"})
+    second = explained("ہر دھوکا دینے والے کا جھنڈا ہوگا۔", words={})
+    for draft in (first, second):
+        draft.statements[0].hadith_ids = ["bukhari:2"]
+    llm = FakeLlm(explain=[first, second])
+    reply = await make(llm=llm).ask("بخاری 2 سمجھائیں")
+    assert reply.answer[0].text == "ہر دھوکا دینے والے کا جھنڈا ہوگا۔"
+    assert "دغاباز" in llm.given("explain")[1]["feedback"]
+    assert not writing._still_hard(explained("یہ کفالت ہے۔", words={"کفالت": "بچے کی دیکھ بھال کرنا"}), "ur")
+
+
+async def test_an_explanation_with_meanings_reaches_the_user(make):
+    draft = explained("یہ کفالت ہے۔", words={"کفالت": "دیکھ بھال کرنا"})
+    draft.statements[0].hadith_ids = ["bukhari:2"]
+    reply = await make(llm=FakeLlm(explain=draft)).ask("بخاری 2 سمجھائیں")
+    assert reply.answer[0].text == "یہ کفالت ہے۔ کفالت کا مطلب ہے دیکھ بھال کرنا۔"
+
+
+def test_the_models_are_told_what_two_fingers_mean(store):
+    plain = store.get_many(["bukhari:1"])[0]
+    shown = replace(plain, text_ar="أَنَا وَكَافِلُ الْيَتِيمِ فِي الْجَنَّةِ كَهَاتَيْنِ وَأَشَارَ بِأُصْبُعَيْهِ السَّبَّابَةَ وَالْوُسْطَى")
+    first, second = for_prompt([plain, shown])
+    assert "gesture" not in first
+    assert "very close" in second["gesture"]
+    assert second["arabic"] == shown.text_ar  # the hadith itself stays as it is
+
+
+def test_two_fingers_are_no_sisters(store):
+    plain = store.get_many(["bukhari:1"])[0]
+    shown = replace(plain, text_ar="أَخَوَيْنِ كَهَاتَيْنِ أُخْتَانِ وَأَلْصَقَ إِصْبَعَيْهِ السَّبَّابَةَ وَالْوُسْطَى")
+    wrong = "وہ جنت میں بھائی ہوں گے جیسے دو بہنیں ہوں۔"
+    assert any("fingers" in p for p in check_statement(wrong, ["bukhari:1"], [shown], "ur"))
+    assert check_statement("وہ جنت میں بہت قریب ہوں گے۔", ["bukhari:1"], [shown], "ur") == []
+    assert check_statement(wrong, ["bukhari:1"], [plain], "ur") == []
+
+
+def test_a_bracket_at_the_end_is_not_part_of_the_statement():
+    assert [writing._ended(t, "ur") for t in ("انہوں نے کہا کہ نہیں۔'}, {", "وہ آئے،", "وہ آئے۔")] == [
+        "انہوں نے کہا کہ نہیں۔", "وہ آئے۔", "وہ آئے۔",
+    ]  # fmt: skip
+
+
+def test_references_at_the_end_are_cut_off(store):
+    hadiths = store.get_many(["bukhari:1", "bukhari:2"])
+    for end in ("، حدیث کے حوالے: [بخاری:1, بخاری:2]. ", " (بخاری 2)۔", " [bukhari:1]"):
+        assert writing._without_references("وعدہ توڑنا بری عادت ہے" + end, hadiths) == "وعدہ توڑنا بری عادت ہے"
+    for text in (
+        "وعدہ توڑنا بری عادت ہے۔ [بخاری:99]",  # not supplied: the check has to see it
+        "He fasted (three days).",
+        "انہوں نے کہا: وعدہ پورا کرو (ہمیشہ)۔",
+    ):
+        assert writing._without_references(text, hadiths) == text
+
+
+def test_a_daughter_is_not_called_a_son():
+    texts = ["زینب بن جحش", "ام حبیبہ بن ابی سفیان", "عبداللہ بن عمر", "امام بن ماجہ"]
+    assert [_DAUGHTER.sub(r"\1 بنت", t) for t in texts] == ["زینب بنت جحش", "ام حبیبہ بنت ابی سفیان", *texts[2:]]
+
+
+async def test_only_hadiths_that_answer_the_question_stand_behind_show_more(make):
+    given = dict.fromkeys(SIX, "relevant") | dict.fromkeys(SIX[:4], "direct")
+    best = BestHadiths(best=[1, 2], repeats=[3], other_subject=[4])
+    reply = await make(SIX, llm=FakeLlm(grade_documents=grades(True, **given), choose_hadiths=best)).ask("patience")
+    assert len(reply.hadiths) == 2 and len(reply.more_hadiths) == 1
+    assert {x.hadith_id for x in reply.hadiths + reply.more_hadiths} < set(SIX[:4])
+
+
+async def test_a_named_hadith_does_not_wait_for_the_router(make, monkeypatch):
+    async def slow(*_):
+        await asyncio.sleep(5)
+
+    h = make(["bukhari:1"])
+    monkeypatch.setattr(routing, "NAMED_WAIT", 0.05)
+    ask = h.llm.structured
+    monkeypatch.setattr(h.llm, "structured", lambda task, *rest: slow() if task == "route" else ask(task, *rest))
+    reply = await asyncio.wait_for(h.ask("Bukhari 2 and its place in the life of a trader"), 3)
+    assert reply.route == "exact_lookup" and [x.hadith_id for x in reply.hadiths] == ["bukhari:2"] and reply.answer
+
+
+@pytest.mark.parametrize("text, wanted", [
+    ("Tirmidhi 3180 expain kru buht easy words mai", True), ("explian Bukhari 1", True), ("Bukhari 1 samjhoa", True),
+    ("Bukhari 1 on trade", False), ("Does Bukhari 1 mention prayer?", False),
+])  # fmt: skip
+def test_a_mistyped_wish_is_understood(text, wanted):
+    assert wants_explanation(parse_references(text).remainder) is wanted
 
 
 async def test_a_hadith_that_the_answer_does_not_use_is_only_offered(make):
