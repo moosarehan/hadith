@@ -1,8 +1,10 @@
 """Pure helpers around hadith evidence. None of them can shorten a hadith."""
 
+import re
 from collections.abc import Collection, Mapping, Sequence
 from itertools import zip_longest
 
+from app.corpus.normalize import normalize
 from app.db.hadith_store import Hadith
 from app.retrieval.fusion import diversify
 
@@ -44,6 +46,20 @@ def refine_evidence(
 _POINTS = "This entry only says that the hadith {} was also narrated through another chain, or with these other words."
 
 
+# "I and he who sponsors an orphan are like these two": the models took "these two sisters" for two women.
+_TWO_FINGERS = re.compile("كهاتين")
+_FINGERS = (
+    'He showed two fingers of his hand next to each other. "These two" (also "these two sisters") are these two'
+    " fingers, and it means: very close to each other."
+)
+
+
+def gesture(hadith: Hadith) -> str | None:
+    text = normalize(hadith.text_ar or "", "ar")
+    shown = _TWO_FINGERS.search(text) and re.search("اصبع|سباب|وسط", text)
+    return _FINGERS if shown else None
+
+
 def for_prompt(hadiths: Sequence[Hadith]) -> list[dict[str, str]]:
     """Complete canonical texts for the LLM, without any grading information.
 
@@ -55,6 +71,7 @@ def for_prompt(hadiths: Sequence[Hadith]) -> list[dict[str, str]]:
             for key, value in {
                 "id": h.hadith_id,
                 "note": _POINTS.format(h.points_to or "the one before it") if h.points_to is not None else None,
+                "gesture": gesture(h),
                 "english": None if h.cut_translation and (h.text_ur or h.text_ar) else h.text_en,
                 "urdu": h.text_ur,
                 "arabic": h.text_ar,
