@@ -12,6 +12,7 @@ from app.corpus.citations import citation_label, muslim_citation
 from app.corpus.download import source_url
 from app.corpus.grades import classify_grade, compute_authenticity
 from app.corpus.normalize import normalize
+from app.corpus.pointers import mark_pointers
 from app.corpus.word_list import build_word_list
 
 FILE_LANGS = {"ar": "ara", "en": "eng", "ur": "urd"}
@@ -65,13 +66,16 @@ CREATE VIRTUAL TABLE fts_ur USING fts5(search_text, tokenize='unicode61');
 CREATE VIRTUAL TABLE fts_en USING fts5(search_text, tokenize='porter unicode61');
 """
 
-# Filled by word_list.py from the texts in the table above.
+# Filled by word_list.py and pointers.py from the texts in the table above.
 WORD_LIST_SCHEMA = """
 CREATE TABLE IF NOT EXISTS urdu_words (
   word TEXT PRIMARY KEY, hadiths INTEGER NOT NULL, meaning TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS cut_translations (
   hadith_id TEXT PRIMARY KEY REFERENCES hadiths(hadith_id)
+);
+CREATE TABLE IF NOT EXISTS pointers (
+  hadith_id TEXT PRIMARY KEY REFERENCES hadiths(hadith_id), points_to TEXT NOT NULL
 );
 """
 
@@ -227,6 +231,7 @@ def build_database(raw_dir: Path, target: Path, books: list[str]) -> dict[str, i
                 insert_record(db, record)
             counts[book] = len(records)
         build_word_list(db)
+        mark_pointers(db)
         db.commit()
     finally:
         db.close()
