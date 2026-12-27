@@ -47,6 +47,9 @@ PRAISED = {
 }
 
 
+EXPLAINING = ("explain", "translate")  # they write an answer too, each with its own prompt
+
+
 class FakeLlm:
     """Default behaviour is a well-behaved model; tests override single tasks."""
 
@@ -61,7 +64,7 @@ class FakeLlm:
             assert not any("id" in row for row in data["hadiths"])  # the grader sees short numbers
             data = {k: self._with_ids(v) if isinstance(v, list) else v for k, v in data.items()}
         self.calls.append((task, data))
-        override = self.overrides.get(task)
+        override = self.overrides.get(task, self.overrides.get("generate") if task in EXPLAINING else None)
         if isinstance(override, list):
             override = override.pop(0) if len(override) > 1 else override[0]
         if isinstance(override, Exception):
@@ -104,6 +107,8 @@ class FakeLlm:
 
     def generate(self, data):
         return draft(PRAISED[data["answer_language"]], data["hadiths"][0]["id"])
+
+    explain = translate = generate
 
     def repair(self, data):
         return Repairs.model_validate({"statements": [s | {"text": s["text"]} for s in data["statements"]]})
@@ -206,7 +211,7 @@ async def test_fabricated_lookup_warns(make):
 async def test_explain_reference_skips_crag(make):
     h = make()
     reply = await h.ask("Explain Bukhari 1")
-    assert sorted(h.llm.tasks()) == ["generate", "verify"] and h.retriever.calls == []
+    assert sorted(h.llm.tasks()) == ["explain", "verify"] and h.retriever.calls == []
     assert reply.answer[0].citations == ["bukhari:1"]
 
 
@@ -434,6 +439,13 @@ def test_refine_drops_whole_records_only():
     assert refine_evidence(rows, singles, counts, 6, 10) == ["a"]  # alone over budget: kept whole
     assert refine_evidence(rows, singles, counts, 2, 1000) == ["a", "b"]
     assert refine_evidence(rows, [["a", "b"], ["p"]], counts, 2, 1000) == ["a", "p"]
+    # A weak report comes after the stronger ones that answer as directly, but before the partial ones.
+    more = [("a", "relevant"), ("b", "relevant"), ("c", "relevant"), ("p", "partial")]
+    alone, few = [[i] for i in "abcp"], dict.fromkeys("abcp", 1)
+    assert refine_evidence(more, alone, few, 6, 1000, weak_ids={"a"}) == ["b", "c", "a", "p"]
+    assert refine_evidence(more, alone, few, 6, 1000, other_ids={"c"}, weak_ids={"c"}) == ["a", "c", "b", "p"]
+    assert refine_evidence(more, alone, few, 6, 1000, other_ids={"b", "c"}, weak_ids={"b"}) == ["a", "c", "b", "p"]
+    assert refine_evidence(more, alone, few, 6, 1000, weak_ids=set("abcp")) == ["a", "b", "c", "p"]
     for budget in range(1, 200, 7):
         assert set(refine_evidence(rows, singles, counts, 6, budget)) <= {"a", "b", "p"}
 
@@ -729,29 +741,28 @@ async def test_maqtu_and_disputed_notices(make):
 
 def test_fresh_turn_covers_every_per_turn_field():
     fields = set(typing.get_type_hints(ChatState))
-    assert set(fresh_turn()) == fields - {"messages", "last_hadith_ids"}
+    assert set(fresh_turn()) == fields - {"messages"}
 
 
 async def test_second_question_starts_clean(make):
     h = make(["bukhari:1"], ["bukhari:3"], ["bukhari:7"], ["bukhari:2"], llm=FakeLlm(grade_documents=graded("irrelevant")))
-    assert (await h.ask("first")).status == "not_found"
+    assert (await h.ask("vaccines")).status == "not_found"
     assert (await h.state())["rewrite_count"] == 2
     h.llm.overrides.clear()
-    reply = await h.ask("second")
+    reply = await h.ask("patience")
     state = await h.state()
     assert reply.status == "answered" and [x.hadith_id for x in reply.hadiths] == ["bukhari:2"]
     assert state["rewrite_count"] == 0 and state["rejected_ids"] == [] and len(state["queries"]) == 1
 
 
 async def test_follow_up_explains_the_shown_hadith(make):
-    llm = FakeLlm(contextualize=ContextualizedQuestion(standalone_question="is ki wazahat karo", hadith_positions=[1]))
-    h = make(llm=llm)
+    h = make()
     await h.ask("Bukhari 1 dikhao")
     reply = await h.ask("is ki wazahat karo")
     assert [x.hadith_id for x in reply.hadiths] == ["bukhari:1"] and reply.answer
-    assert h.llm.tasks()[:2] == ["contextualize", "generate"] and h.retriever.calls == []
+    assert h.llm.tasks() == ["explain", "verify"] and h.retriever.calls == []
     # The writer and the checker are told that "it" is the supplied hadith.
-    assert all(h.llm.given(task)[0]["asked_to_explain"] for task in ("generate", "verify"))
+    assert all(h.llm.given(task)[0]["asked_to_explain"] for task in ("explain", "verify"))
     topic = make(["bukhari:2"])
     await topic.ask("patience")
     assert not any(data.get("asked_to_explain") for _, data in topic.llm.calls)
@@ -765,7 +776,16 @@ async def test_a_particular_question_about_a_shown_hadith_is_marked(make, text, 
     h = make(llm=llm)
     await h.ask("Bukhari 1 dikhao")
     await h.ask(text)
-    assert [d["particular_question"] for t, d in h.llm.calls if t in ("generate", "verify")] == [particular] * 2
+    assert [d["particular_question"] for t, d in h.llm.calls if t in ("generate", "explain", "verify")] == [particular] * 2
+
+
+async def test_the_model_knows_a_wish_for_an_explanation_that_code_does_not(make):
+    llm = FakeLlm(contextualize=ContextualizedQuestion(
+        standalone_question="x", hadith_positions=[1], asks_for="explanation"))  # fmt: skip
+    h = make(llm=llm)
+    await h.ask("Bukhari 1 dikhao")
+    await h.ask("is ko bachon wali zuban me btla")
+    assert h.llm.tasks()[-3:] == ["contextualize", "explain", "verify"]
 
 
 async def test_the_stored_grade_answers_a_question_about_authenticity(make):
@@ -777,11 +797,11 @@ async def test_the_stored_grade_answers_a_question_about_authenticity(make):
 
 
 async def test_second_one_resolves_by_position(make):
-    llm = FakeLlm(contextualize=ContextualizedQuestion(standalone_question="doosri wali dikhao", hadith_positions=[2, 99]))
-    h = make(llm=llm)
+    h = make()
     await h.ask("Muslim 2564")
     reply = await h.ask("doosri wali dikhao")
     assert [x.citation for x in reply.hadiths] == ["Sahih Muslim 2564b"] and reply.answer == []
+    assert h.llm.calls == []  # code has counted, no model
 
 
 async def test_unresolvable_follow_up_asks(make):
@@ -822,16 +842,11 @@ async def test_stream_sends_tokens_only_after_verification(make):
     assert [n for n in order if n not in {"status", "token", "verify"}] == ["hadiths", "hadiths", "notices", "done"]
 
 
-@pytest.mark.parametrize("words", [30, 400])
-async def test_checked_text_goes_out_gradually(make, words, monkeypatch):
-    monkeypatch.setattr("app.graph.service.TEXT_SECONDS", 1.0)
-    text = "The Prophet spoke of patience. " * (words // 5)
+async def test_nobody_waits_for_text_that_is_finished(make):
+    text = "The Prophet spoke of patience. " * 80
     h = make(["bukhari:2"], llm=FakeLlm(generate=draft(text.strip(), "bukhari:2")))
-    times = [time.monotonic() async for name, _ in await h.chat.stream("t", "patience") if name == "token"]
-    assert len(times) >= words
-    assert 0.8 < times[-1] - times[0] < 2.5
-    # No large part of it arrives in one moment.
-    assert max(sum(t <= x < t + 0.03 for x in times) for t in times) < words / 5
+    times = [time.monotonic() async for name, _ in await h.chat.stream("t", "patience") if name in ("token", "done")]
+    assert len(times) >= 400 and times[-1] - times[0] < 0.5
 
 
 async def test_hadiths_of_the_extra_searches_reach_the_writer(make):
