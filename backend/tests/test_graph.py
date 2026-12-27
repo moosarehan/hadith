@@ -16,13 +16,14 @@ from app.errors import AppError, ProviderUnavailableError
 from app.graph.evidence import for_prompt, refine_evidence
 from app.graph.graph import build_graph
 from app.graph.intent import wants_explanation, wants_text_only
+from app.graph.nodes.generate import _GOES_ON
 from app.graph.nodes.grade_documents import decide
 from app.graph.nodes.verify import check_statement
 from app.graph.service import ChatService
 from app.graph.state import ChatState, GraphDeps, fresh_turn
 from app.llm.schemas import (
-    ContextualizedQuestion, DocumentGrades, Draft, GeneralAnswer, Repairs, RewrittenQueries,
-    RouteDecision, VerificationResult,
+    BestHadiths, ContextualizedQuestion, DocumentGrades, Draft, GeneralAnswer, KnownHadith, OwnWord, OwnWords, Repairs,
+    RewrittenQueries, RouteDecision, VerificationResult,
 )
 from app.retrieval.hybrid import RetrievalResult
 from tests.conftest import LONG_TEXT, ROOT
@@ -60,8 +61,8 @@ class FakeLlm:
         self.calls = []
 
     async def structured(self, task, data, schema):
-        if task == "grade_documents":
-            assert not any("id" in row for row in data["hadiths"])  # the grader sees short numbers
+        if task in ("grade_documents", "choose_hadiths"):
+            assert not any("id" in row for row in data["hadiths"])  # these see short numbers
             data = {k: self._with_ids(v) if isinstance(v, list) else v for k, v in data.items()}
         self.calls.append((task, data))
         override = self.overrides.get(task, self.overrides.get("generate") if task in EXPLAINING else None)
@@ -101,12 +102,18 @@ class FakeLlm:
     def grade_documents(self, data):
         return graded("relevant", True)(data)
 
+    def choose_hadiths(self, data):
+        return BestHadiths(best=[row["hadith"] for row in data["hadiths"]])
+
+    def own_words(self, data):
+        return OwnWords(words=[])
+
     def rewrite_query(self, data):
         n = len(data["earlier_queries"])
         return RewrittenQueries(query_en=f"new {n}", query_ur="صدمے")
 
     def generate(self, data):
-        return draft(PRAISED[data["answer_language"]], data["hadiths"][0]["id"])
+        return draft(PRAISED[data["answer_language"]], *(row["id"] for row in data["hadiths"]))
 
     explain = translate = generate
 
@@ -380,10 +387,10 @@ async def test_enough_relevant_hadiths_need_no_further_search(make):
 
 
 async def test_router_searches_reach_the_retriever(make):
-    decision = RouteDecision(route="hadith_topic", query_en="a", query_ur="ب", other_queries=["b", " ", "c", "d", "e"])
+    decision = RouteDecision(route="hadith_topic", query_en="a", query_ur="ب", other_hadiths=[KnownHadith(arabic="الصبر ضياء abc", english=e) for e in "bcdefg"])
     h = make(["bukhari:2"], llm=FakeLlm(route=decision))
     await h.ask("patience")
-    assert h.retriever.calls[0][0].more == ("b", "c", "d")
+    assert h.retriever.calls[0][0].more == tuple(("الصبر ضياء", e) for e in "bcdef")
 
 
 async def test_naming_the_topic_needs_a_kept_hadith(make):
@@ -402,6 +409,73 @@ async def test_router_tells_whether_the_topic_is_modern(make):
     overlooked = make(["bukhari:2"], llm=FakeLlm(grade_documents=graded("relevant", True, topic_named=False)))
     reply = await overlooked.ask("patience")
     assert reply.notices == [] and h.llm.tasks().count("route") == 1
+
+
+SIX = ["bukhari:1", "bukhari:2", "bukhari:3", "bukhari:7", "abudawud:1", "abudawud:2"]
+
+
+async def test_all_direct_hadiths_are_read_side_by_side_before_some_are_shown(make):
+    llm = FakeLlm(grade_documents=graded("direct", True), choose_hadiths=BestHadiths(best=[3, 99, 3, 4], also=[2], repeats=[4]))
+    h = make(SIX, llm=llm, grading_batch=2)
+    reply = await h.ask("patience")
+    given = [row["id"] for row in llm.given("choose_hadiths")[0]["hadiths"]]
+    weak = [i for i in SIX if h.llm.store.get_many([i])[0].authenticity in ("daif", "disputed", "mawdu", "ungraded")]
+    assert weak and given == [i for i in SIX if i not in weak] + weak
+    assert [x.hadith_id for x in reply.hadiths] == [given[2], given[1]]
+    assert {x.hadith_id for x in reply.more_hadiths} == set(SIX) - set(given[1:3])
+
+
+@pytest.mark.parametrize("failure", [ProviderUnavailableError(), TimeoutError(), BestHadiths(best=[])])
+async def test_without_a_comparison_the_grades_decide(make, failure):
+    llm = FakeLlm(grade_documents=graded("relevant", True), choose_hadiths=failure)
+    reply = await make(SIX, llm=llm).ask("patience")
+    assert {x.hadith_id for x in reply.hadiths} == set(SIX)
+
+
+async def test_only_direct_answers_are_compared_if_there_are_enough(make):
+    async def shown(direct, best):
+        given = {i: "relevant" for i in SIX} | dict.fromkeys(direct, "direct")
+        llm = FakeLlm(grade_documents=grades(True, **given), choose_hadiths=BestHadiths(best=best))
+        reply = await make(SIX, llm=llm).ask("patience")
+        return [row["id"] for row in llm.given("choose_hadiths")[0]["hadiths"]], [x.hadith_id for x in reply.hadiths]
+
+    direct = SIX[:4]
+    given, chosen = await shown(direct, [2, 1])
+    assert set(given) == set(direct) and chosen == [given[1], given[0]]
+    # With too few of them the others are compared as well.
+    given, chosen = await shown(direct[:2], [3, 2])
+    assert set(given[:2]) == set(direct[:2]) and len(given) == 6 and chosen == [given[2], given[1]]
+
+
+async def test_a_hadith_that_the_answer_does_not_use_is_only_offered(make):
+    llm = FakeLlm(generate=TWO, verify=verdict("right", "changed"), repair=ProviderUnavailableError())
+    reply = await make(["bukhari:1", "bukhari:2", "bukhari:3"], llm=llm).ask("patience")
+    assert [s.citations for s in reply.answer] == [["bukhari:2"]]
+    # The writer had something to say about the second one, so it stays although the sentence did not pass.
+    assert [x.hadith_id for x in reply.hadiths] == ["bukhari:2", "bukhari:3"]
+    assert [x.hadith_id for x in reply.more_hadiths] == ["bukhari:1"]
+    # Without an answer, and for hadiths that the user named, everything stays.
+    silent = await make(["bukhari:1", "bukhari:2"], llm=FakeLlm(generate=ProviderUnavailableError())).ask("patience")
+    assert len(silent.hadiths) == 2 and not silent.answer
+    named = await make(llm=FakeLlm(generate=draft("It praises patience.", "bukhari:2"))).ask("Explain Bukhari 2 and Bukhari 3")
+    assert len(named.hadiths) == 2
+
+
+async def test_three_hadiths_need_no_comparison(make):
+    llm = FakeLlm(grade_documents=graded("direct", True))
+    assert len((await make(SIX[:3], llm=llm).ask("patience")).hadiths) == 3 and "choose_hadiths" not in llm.tasks()
+
+
+async def test_a_hadith_that_points_at_another_one_is_explained_with_it(make):
+    h = make()
+    h.llm.store.pointers["bukhari:3"] = "bukhari:2"
+    reply = await h.ask("explain bukhari 3")
+    assert [x.hadith_id for x in reply.hadiths] == ["bukhari:3", "bukhari:2"]
+    assert any("also narrated" in n for n in reply.hadiths[0].notices) and not reply.hadiths[1].notices
+    given = h.llm.given("explain")[0]["hadiths"]
+    assert "bukhari:2" in given[0]["note"] and "note" not in given[1]
+    alone = await h.ask("bukhari 3 dikhao", "other")  # only the text: nothing has to be explained
+    assert [x.hadith_id for x in alone.hadiths] == ["bukhari:3"]
 
 
 async def test_grader_sees_full_text(make):
@@ -440,12 +514,17 @@ def test_refine_drops_whole_records_only():
     assert refine_evidence(rows, singles, counts, 2, 1000) == ["a", "b"]
     assert refine_evidence(rows, [["a", "b"], ["p"]], counts, 2, 1000) == ["a", "p"]
     # A weak report comes after the stronger ones that answer as directly, but before the partial ones.
+    more = [("a", "relevant"), ("b", "relevant"), ("p", "partial")]
+    assert refine_evidence(more, singles, counts, 6, 1000, weak_ids={"a"}) == ["b", "a", "p"]
     more = [("a", "relevant"), ("b", "relevant"), ("c", "relevant"), ("p", "partial")]
     alone, few = [[i] for i in "abcp"], dict.fromkeys("abcp", 1)
-    assert refine_evidence(more, alone, few, 6, 1000, weak_ids={"a"}) == ["b", "c", "a", "p"]
-    assert refine_evidence(more, alone, few, 6, 1000, other_ids={"c"}, weak_ids={"c"}) == ["a", "c", "b", "p"]
-    assert refine_evidence(more, alone, few, 6, 1000, other_ids={"b", "c"}, weak_ids={"b"}) == ["a", "c", "b", "p"]
-    assert refine_evidence(more, alone, few, 6, 1000, weak_ids=set("abcp")) == ["a", "b", "c", "p"]
+    assert refine_evidence(more, alone, few, 6, 1000, weak_ids={"a"}) == ["b", "c", "a"]
+    assert refine_evidence(more, alone, few, 6, 1000, other_ids={"c"}, weak_ids={"c"}) == ["a", "c", "b"]
+    assert refine_evidence(more, alone, few, 6, 1000, other_ids={"b", "c"}, weak_ids={"b"}) == ["a", "c", "b"]
+    assert refine_evidence(more, alone, few, 6, 1000, weak_ids=set("abcp")) == ["a", "b", "c"]
+    # The one that answers exactly this question comes first, also if it is weak.
+    exact = [("a", "relevant"), ("b", "direct"), ("c", "direct"), ("p", "partial")]
+    assert refine_evidence(exact, alone, few, 6, 1000, weak_ids={"b"}) == ["c", "b", "a"]
     for budget in range(1, 200, 7):
         assert set(refine_evidence(rows, singles, counts, 6, budget)) <= {"a", "b", "p"}
 
@@ -627,6 +706,11 @@ async def test_a_word_that_does_not_fit_is_a_slip_whatever_the_verdict(make):
     reply = await make(["bukhari:2"], llm=llm).ask("patience")
     assert reply.status == "answered" and llm.tasks().count("repair") == 1
     assert '"کھانسی" means "cough", but the hadith says "sneezing".' in str(llm.given("repair")[0])
+    # A remark names no other word, so there is nothing to correct.
+    word["hadith_has"] = "The hadith does not use this word, it only describes what happens there."
+    llm = FakeLlm(verify=VerificationResult.model_validate(overlooked))
+    reply = await make(["bukhari:2"], llm=llm).ask("patience")
+    assert reply.status == "answered" and "repair" not in llm.tasks()
 
 
 async def test_statements_beside_the_question_are_left_out(make):
@@ -677,7 +761,7 @@ def test_words_of_the_question_and_honorifics_are_fine(store, language, text, qu
 async def test_roman_urdu_is_understood_once_and_written_last(make):
     decision = RouteDecision(
         route="hadith_topic", meaning="What do hadiths say about a father's anger?",
-        query_en="father's anger", query_ur="صبر", query_ar="", topic_en="father",
+        query_en="father's anger", query_ur="صبر", topic_en="father",
     )
     h = make(["bukhari:2"], llm=FakeLlm(route=decision))
     reply = await h.ask("Walid ki narazgi ke baare mein hadith")
@@ -700,6 +784,61 @@ async def test_a_roman_urdu_answer_is_spelled_by_code(make):
     assert llm.given("verify")[0]["statements"][0]["text"].startswith("مسلمان")  # it is checked in Urdu
 
 
+async def test_a_word_of_another_language_does_not_cost_the_sentence(make):
+    slip = draft("صبر کرو، 구멍 گھبراؤ۔", "bukhari:2")
+    own = OwnWords(words=[OwnWord(word="구멍", own="مت")])
+    llm = FakeLlm(generate=slip, own_words=own)
+    reply = await make(["bukhari:2"], llm=llm).ask("صبر پر حدیث")
+    assert reply.answer[0].text == "صبر کرو، مت گھبراؤ۔" and "repair" not in llm.tasks()
+    assert llm.given("own_words")[0]["statements"][0]["words"] == ["구멍"]
+    # Without a word for it, or with another slip, the whole statement is written again.
+    for answer in (ProviderUnavailableError(), OwnWords(words=[OwnWord(word="구멍", own="don't")])):
+        llm = FakeLlm(generate=slip, own_words=answer, repair=Repairs.model_validate({"statements": [{"statement": 1, "text": "صبر کی تعریف کی گئی ہے۔", "hadith_ids": ["bukhari:2"]}]}))
+        reply = await make(["bukhari:2"], llm=llm).ask("صبر پر حدیث")
+        assert [s.text for s in reply.answer] == ["صبر کی تعریف کی گئی ہے۔"]
+
+
+async def test_an_urdu_word_with_hindi_letters_needs_no_model(make):
+    llm = FakeLlm(generate=draft("जो सبر کرے اسے مصيबت میں اجر ہے۔", "bukhari:2"))
+    h = make(["bukhari:2"], llm=llm)
+    h.llm.store.vocabulary._counts["ur"] |= {"جو": 9, "سبر": 9, "مصیبت": 9}
+    reply = await h.ask("صبر پر حدیث")
+    assert reply.answer[0].text == "جو سبر کرے اسے مصیبت میں اجر ہے۔" and "own_words" not in llm.tasks()
+
+
+async def test_a_statement_that_goes_on_with_he_stays_with_the_one_before(make):
+    rows = ["A man was always cheated.", "He went to the Prophet ﷺ.", "The Prophet ﷺ gave him advice."]
+    told = Draft.model_validate({"statements": [{"text": t, "hadith_ids": ["bukhari:2"]} for t in rows]})
+    reply = await make(llm=FakeLlm(explain=told)).ask("explain bukhari 2")
+    assert [s.text for s in reply.answer] == [f"{rows[0]} {rows[1]}", rows[2]]
+
+
+@pytest.mark.parametrize("text, goes_on", [
+    ("جب وہ مڑے تو کھڑے ہوئے۔", True), ("پھر انہوں نے آیت پڑھی۔", True), ("وہ گئے۔", True), ("फिर उन्होंने कहा।", True),
+    ("Then he recited a verse.", True), ("نبی ﷺ نے فرمایا۔", False), ("جب کوئی چیز خریدو۔", False),
+    ("Heaven is promised.", False), ("When somebody buys, he may return it.", False),
+])  # fmt: skip
+def test_which_statements_go_on_from_the_one_before(text, goes_on):
+    assert bool(_GOES_ON.match(text)) is goes_on
+
+
+async def test_a_statement_does_not_end_with_a_comma(make):
+    for question, text, shown in (
+        ("صبر پر حدیث", "صبر کی تعریف کی گئی ہے،", "صبر کی تعریف کی گئی ہے۔"),
+        ("patience", "Being steadfast is praised,", "Being steadfast is praised."),
+    ):
+        reply = await make(["bukhari:2"], llm=FakeLlm(generate=draft(text, "bukhari:2"))).ask(question)
+        assert reply.answer[0].text == shown
+
+
+async def test_a_long_explanation_is_checked_in_few_parts(make):
+    rows = [{"text": f"Part {n} of the story is told here.", "hadith_ids": ["bukhari:2"]} for n in range(1, 20)]
+    llm = FakeLlm(explain=Draft.model_validate({"statements": rows}))
+    reply = await make(llm=llm).ask("explain bukhari 2")
+    assert len(reply.answer) == 6 and len(llm.given("verify")) == 2
+    assert " ".join(s.text for s in reply.answer) == " ".join(row["text"] for row in rows)
+
+
 async def test_the_router_gets_words_of_the_hadiths_for_roman_urdu_only(make):
     h = make(["bukhari:2"], ["bukhari:2"])
     h.llm.store.vocabulary.possible_words = lambda question: {"sabr": ["صبر"]}
@@ -710,21 +849,23 @@ async def test_the_router_gets_words_of_the_hadiths_for_roman_urdu_only(make):
 
 async def test_queries_are_searched_in_their_own_script(make):
     decision = RouteDecision(
-        route="hadith_topic", query_en="a", query_ur="पेट صبر taste", query_ar="الصبر сabr", topic_ur="صبر类", topic_en="patience",
+        route="hadith_topic", query_en="a", query_ur="पेट صبر taste", topic_ur="صبر类", topic_en="patience",
+        asked_ar="الصبر сabr", asked_en="What is patience?", asked_ur="सبر",
     )
     h = make(["bukhari:2"], llm=FakeLlm(route=decision))
     await h.ask("patience")
     queries = h.retriever.calls[0][0]
-    assert (queries.ur, queries.ar) == ("صبر", "الصبر") and queries.topics() == [("patience", "en")]
+    assert queries.ur == "صبر"
+    assert queries.sides() == [[("patience", "en")], [("الصبر", "ar"), ("What is patience?", "en")]]
 
 
 async def test_weak_evidence_is_stated_in_the_answer(make):
     reply = await make(["abudawud:2"]).ask("patience")
     assert "weak" in reply.answer[-1].text and any("weak" in n for n in reply.notices)
-    # A strong hadith that is shown but not cited does not hide the weakness.
+    # A strong hadith that was found but not cited does not hide the weakness.
     weak_only = FakeLlm(generate=draft("Being steadfast is praised.", "abudawud:2"))
     mixed = await make(["abudawud:2", "bukhari:2"], llm=weak_only).ask("patience")
-    assert len(mixed.hadiths) == 2 and "weak" in mixed.answer[-1].text
+    assert len(mixed.hadiths + mixed.more_hadiths) == 2 and "weak" in mixed.answer[-1].text
     strong = await make(["bukhari:2"]).ask("patience")
     assert len(strong.answer) == 1
 
@@ -850,7 +991,8 @@ async def test_nobody_waits_for_text_that_is_finished(make):
 
 
 async def test_hadiths_of_the_extra_searches_reach_the_writer(make):
-    h = make(["bukhari:2", "bukhari:3", "bukhari:7", "abudawud:2"], max_evidence=2)
+    grades_only = FakeLlm(choose_hadiths=ProviderUnavailableError())
+    h = make(["bukhari:2", "bukhari:3", "bukhari:7", "abudawud:2"], llm=grades_only, max_evidence=2)
     search = h.retriever.search
 
     async def with_other_sides(queries, filters):
