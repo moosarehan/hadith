@@ -50,9 +50,11 @@ export function PreferencesProvider({
   const setLocale = useCallback(
     (next: Locale) => {
       savePreference("locale", next);
+      // The translation changes with the interface. On the page of a hadith it can still be chosen by itself.
+      setTextLanguage(next);
       router.refresh();
     },
-    [router],
+    [router, setTextLanguage],
   );
 
   const value = useMemo(
