@@ -20,4 +20,8 @@ async def lookup(state: ChatState, deps: GraphDeps) -> dict:
     if not ids:
         text = message("reference_not_found", state["language"])
         return {"status": "not_found", "answer": [{"text": text, "hadith_ids": []}]}
+    if state["explain"]:
+        # "This was also narrated through another chain" cannot be explained without that hadith.
+        known = deps.store.pointers
+        ids = [i for found in ids for i in (found, known.get(found)) if i]
     return {"evidence_ids": list(dict.fromkeys(ids)), "status": "answered"}
