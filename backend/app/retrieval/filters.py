@@ -5,29 +5,38 @@ from dataclasses import dataclass
 LANGS = ("ar", "en", "ur")
 
 
+Search = list[tuple[str, str]]  # texts with their languages that all look for the same thing
+
+
 @dataclass(frozen=True)
 class SearchQueries:
-    """The same question in each language. Arabic falls back to Urdu for semantic search.
+    """The question in English and Urdu, and everything else that is searched for beside it.
 
-    `more` holds English searches for other sides of the same topic. `topic` is only the thing the
-    question is about, in the order of LANGS, because the other words of a question can drown it.
+    `asked` is the question as a Companion would have asked it, a whole sentence in each of LANGS: many hadiths
+    begin with such a question, and a heap of search words does not find them. `topic` is only the thing the
+    question is about, also in the order of LANGS, because the other words of a question can drown it. `more` holds a few words of
+    other hadiths that could answer the question, in Arabic and in English. The translations of one hadith
+    differ from book to book, but its Arabic words hardly do.
     """
 
     en: str
     ur: str
-    ar: str | None = None
-    more: tuple[str, ...] = ()
+    asked: tuple[str, ...] = ()
+    more: tuple[tuple[str, str], ...] = ()
     topic: tuple[str, ...] = ()
 
-    def for_keywords(self, lang: str) -> str | None:
-        return {"en": self.en, "ur": self.ur, "ar": self.ar}[lang]
+    def question(self) -> Search:
+        return _filled((self.en, "en"), (self.ur, "ur"))
 
-    def for_vectors(self, lang: str) -> str:
-        return {"en": self.en, "ur": self.ur, "ar": self.ar or self.ur}[lang]
+    def sides(self) -> list[Search]:
+        """Searches of their own. Empty ones are left out."""
+        topic, asked = (_filled(*zip(texts, LANGS, strict=False)) for texts in (self.topic, self.asked))
+        known = [_filled((ar, "ar"), (en, "en")) for ar, en in self.more]
+        return [search for search in (topic, asked, *known) if search]
 
-    def topics(self) -> list[tuple[str, str]]:
-        """(text, language) of the topic in every language that has one."""
-        return [(text, lang) for text, lang in zip(self.topic, LANGS, strict=False) if text]
+
+def _filled(*texts: tuple[str | None, str]) -> Search:
+    return [(text, lang) for text, lang in texts if text]
 
 
 @dataclass(frozen=True)
