@@ -10,6 +10,7 @@ NOT_PROPHETIC = (
     " not directly to the Prophet ﷺ."
 )
 CUT_TRANSLATION = "The English translation breaks off early in our source. The Arabic text is complete."
+POINTER = "This entry only says that the hadith before it was also narrated through another chain or in other words."
 INTRODUCTION = "This is from Imam Muslim's introduction, not a graded hadith of the main collection."
 _BY_AUTHENTICITY = {
     "mawdu": FABRICATED,
@@ -150,6 +151,8 @@ def hadith_notices(hadith: Hadith) -> list[str]:
         notices.append(NOT_PROPHETIC)
     if hadith.cut_translation and hadith.text_ar:
         notices.append(CUT_TRANSLATION)
+    if hadith.points_to is not None:
+        notices.append(POINTER)
     return notices
 
 
