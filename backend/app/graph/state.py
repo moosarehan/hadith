@@ -8,6 +8,7 @@ from langgraph.graph.message import add_messages
 
 from app.config import Settings
 from app.db.hadith_store import HadithStore
+from app.graph.intent import asks_for_ruling
 from app.llm.provider import Llm
 from app.retrieval.hybrid import HybridRetriever
 
@@ -15,7 +16,6 @@ from app.retrieval.hybrid import HybridRetriever
 class ChatState(TypedDict, total=False):
     # Kept across turns
     messages: Annotated[list[AnyMessage], add_messages]
-    last_hadith_ids: list[str]
     # Reset by prepare_turn at the start of every turn
     question: str
     standalone_question: str
@@ -24,6 +24,11 @@ class ChatState(TypedDict, total=False):
     route: str
     explain: bool
     target_ids: list[str]
+    follow_up: str  # "hadith" or "answer" when the message is about something shown before
+    particular: bool  # the user asks one thing about these hadiths, such as the reward
+    question_number: int  # which question of the conversation a follow-up belongs to
+    said_before: list[dict[str, Any]]  # statements to say again
+    again: str  # how to say them again: "translate" or "simpler"
     queries: list[dict[str, Any]]
     filters: dict[str, Any]
     candidate_ids: list[str]
@@ -56,6 +61,11 @@ def fresh_turn() -> dict[str, Any]:
         "route": "",
         "explain": False,
         "target_ids": [],
+        "follow_up": "",
+        "particular": False,
+        "question_number": 0,
+        "said_before": [],
+        "again": "",
         "queries": [],
         "filters": {},
         "candidate_ids": [],
@@ -88,6 +98,15 @@ def asked(state: ChatState) -> str:
     if state["language"] == "roman_ur" and state["meaning"]:
         return state["meaning"]
     return state["standalone_question"]
+
+
+def is_ruling(state: ChatState) -> bool:
+    """Does the reply have to say that it is no ruling?"""
+    return (
+        state["route"] == "fatwa"
+        or "not_a_ruling" in state["notices"]
+        or (state["route"] == "exact_lookup" and asks_for_ruling(state["question"]))
+    )
 
 
 @dataclass(frozen=True)
