@@ -19,7 +19,7 @@ _FILLER = word_set(
     " s ll d m re hey hi thanks thank with by hadiths hadeeths saying"
     " ye yeh wo woh jo is iss us isko isay ise usko use usay uski iski iska uska unki inki inko unko in un ab"
     " zara thora thoda thori bhi to toh mein main mai me may mn na naa han haan ji jee aap ap tum hum mjhe muje mujh"
-    " humein hamein hai hain ho hun hoon hu tha thi the kar karo karen kijiye krdo kardo kr kro krna karna karein kren krden karden"
+    " humein hamein hai hain ho hun hoon hu tha thi the kar karo karen kijiye krdo kardo kr kro krna karna karein kren krden karden kru krun karu karun krdu krdo kardu krdy krde krwao krwa"
     " karke krke kay ky dena dijiye dijiyega dijye dain de kia chahiye chahta chahti sakte sakta sakti phir fir"
     " bohat bahut bohot buhat buht bahot bht boht very much bilkul bilkol sirf only he hee mjy mjhy"
     " بہت بالکل صرف ہی बहुत बिल्कुल सिर्फ ही"
@@ -70,6 +70,8 @@ def _sound(word: str) -> str:
 
 _FURTHER_SOUNDS = frozenset(filter(None, map(_sound, _FURTHER)))
 _WISH_SOUNDS = frozenset(filter(None, map(_sound, _WISHES)))
+LONG_WORD = 6  # letters; of shorter words, one letter more or less makes another word
+_LONG_WISHES = tuple(word for word in _WISHES if len(word) >= LONG_WORD)
 
 # A yes-or-no question about one of these asks for a ruling.
 _YES_NO = word_set("is are am can may does do should must will kya kia کیا क्या هل")
@@ -114,7 +116,22 @@ def wants_explanation(text: str) -> bool:
     """An explanation and nothing else, in whatever manner, language or spelling."""
     words = _beyond_showing(text)
     known = _WISHES | LANGUAGE_WORDS
-    return bool(words) and all(word in known or _sound(word) in _WISH_SOUNDS for word in words)
+    return bool(words) and all(
+        word in known or _sound(word) in _WISH_SOUNDS or _mistyped(word) for word in words
+    )
+
+
+def _mistyped(word: str) -> bool:
+    """A long wish with one letter missing, added, changed or swapped: "expain", "explian"."""
+    return len(word) >= LONG_WORD and any(_one_slip(word, wish) for wish in _LONG_WISHES)
+
+
+def _one_slip(a: str, b: str) -> bool:
+    if abs(len(a) - len(b)) > 1:
+        return False
+    start = next((n for n, (x, y) in enumerate(zip(a, b, strict=False)) if x != y), min(len(a), len(b)))
+    a, b = a[start:], b[start:]
+    return a[1:] == b[1:] or a[1:] == b or a == b[1:] or (a[:2] == b[1::-1] and a[2:] == b[2:])
 
 
 def asks_for_ruling(text: str) -> bool:
