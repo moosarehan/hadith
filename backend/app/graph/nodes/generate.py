@@ -3,11 +3,10 @@ import re
 
 from app.errors import AppError
 from app.graph.evidence import for_prompt
-from app.graph.intent import asks_something_particular
-from app.graph.state import ChatState, GraphDeps, asked
+from app.graph.state import ChatState, GraphDeps, asked, is_ruling
 from app.language import LANGUAGE_NAMES, with_own_letters, written_language
 from app.llm.provider import StructuredOutputError
-from app.llm.schemas import Draft, Repairs
+from app.llm.schemas import Draft, Explanation, Repairs
 
 SAID_BEFORE = 0.9  # so much of a statement's words in another one means that it says nothing new
 
@@ -49,12 +48,18 @@ def about(state: ChatState) -> dict:
     """What the writer and the checker of an answer both need to know about the question."""
     return {
         "question": asked(state),
-        "is_fatwa_question": state["route"] == "fatwa",
+        "is_fatwa_question": is_ruling(state),
         "asked_to_explain": state["route"] == "exact_lookup",
-        "particular_question": bool(state["target_ids"])
-        and asks_something_particular(state["question"]),
+        "particular_question": state["particular"],
         "topic_named": state["topic_named"],
     }
+
+
+def _task(state: ChatState, particular: bool) -> str:
+    """To answer, to explain a named hadith, or to say an answer again in another language."""
+    if state["again"] == "translate":
+        return "translate"
+    return "explain" if state["route"] == "exact_lookup" and not particular else "generate"
 
 
 async def _write(state: ChatState, deps: GraphDeps) -> list[dict]:
@@ -64,13 +69,18 @@ async def _write(state: ChatState, deps: GraphDeps) -> list[dict]:
         "answer_language": LANGUAGE_NAMES[language],
         "hadiths": for_prompt(hadiths),
     }
+    if state["again"]:
+        data[state["again"]] = [
+            {"text": s["text"], "hadith_ids": s["hadith_ids"]} for s in state["said_before"]
+        ]
     if state["verification"]:
         data["previous_statements"] = [
             {"text": s["text"], "hadith_ids": s["hadith_ids"]} for s in state["draft"]
         ]
         data["feedback"] = state["verification"]["feedback"]
     try:
-        draft = await deps.llm.structured("generate", data, Draft)
+        task = _task(state, data["particular_question"])
+        draft = await deps.llm.structured(task, data, Explanation if task == "explain" else Draft)
     except StructuredOutputError:
         return []  # verify rejects an empty draft
     return [
