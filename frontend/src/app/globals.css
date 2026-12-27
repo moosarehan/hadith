@@ -1,0 +1,246 @@
+@import "tailwindcss";
+@import "../styles/tokens.css";
+
+@custom-variant night (&:where([data-theme="night"], [data-theme="night"] *));
+@custom-variant lang-en (&:lang(en));
+@custom-variant lang-ur (&:lang(ur));
+
+@theme inline {
+  --color-*: initial;
+  --color-page: var(--page);
+  --color-surface: var(--surface);
+  --color-sunk: var(--surface-sunk);
+  --color-text: var(--text);
+  --color-muted: var(--text-muted);
+  --color-link: var(--link);
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-on-primary: var(--on-primary);
+  --color-highlight: var(--highlight);
+  --color-danger: var(--danger);
+  --color-on-danger: var(--on-danger);
+  --color-caution: var(--caution);
+  --color-caution-soft: var(--caution-soft);
+  --color-rule: var(--rule);
+  --color-rule-strong: var(--rule-strong);
+  --color-control: var(--control-border);
+  --color-focus: var(--focus);
+  --color-scrim: var(--scrim);
+  --color-transparent: transparent;
+  --color-current: currentColor;
+  --font-ui: var(--ui-stack);
+  --font-reading: var(--reading-stack);
+  /* A size never changes the line height, because Urdu needs far more room than English. */
+  --text-sm--line-height: inherit;
+  --text-base--line-height: inherit;
+  --text-lg--line-height: inherit;
+  --text-xl--line-height: inherit;
+  --text-2xl--line-height: inherit;
+  --text-3xl--line-height: inherit;
+  --text-4xl--line-height: inherit;
+  --radius-control: var(--radius);
+  --radius-card: var(--card-radius);
+  --shadow-soft: var(--lift-shadow);
+  --shadow-rest: var(--rest-shadow);
+  --ease-out: var(--ease);
+  --default-transition-duration: 160ms;
+  --default-transition-timing-function: var(--ease);
+}
+
+/* ---- type ---------------------------------------------------------------- */
+
+:root {
+  --ui-stack: var(--font-grotesk), var(--font-grotesk-ext), var(--font-amiri), var(--font-nastaliq), var(--font-devanagari), system-ui, sans-serif;
+  --latin-reading-stack: var(--ui-stack);
+  --reading-stack: var(--latin-reading-stack);
+  --arabic-stack: var(--font-amiri), var(--font-grotesk), var(--font-grotesk-ext), serif;
+  --urdu-stack: var(--font-nastaliq), var(--font-grotesk), var(--font-grotesk-ext), serif;
+  --hindi-stack: var(--font-devanagari), var(--font-grotesk), serif;
+}
+
+html {
+  font-family: var(--ui-stack);
+  font-size: 106.25%; /* 17px */
+  line-height: 1.55;
+  background: var(--page);
+  color: var(--text);
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  scrollbar-color: var(--control-border) transparent;
+}
+
+body {
+  min-height: 100dvh;
+  overflow-wrap: break-word;
+}
+
+/* The rule above would otherwise hand the whole Urdu interface to the Arabic typeface. */
+html:lang(ur) {
+  font-family: var(--urdu-stack);
+  line-height: 2.2;
+}
+
+@layer base {
+  /* Set where the language changes, so everything inside can still choose its own typeface.
+     Urdu in Nastaliq hangs deep below the line, so it always gets the room it needs. */
+  [lang="ur"] {
+    --reading-stack: var(--urdu-stack);
+    font-family: var(--urdu-stack);
+    line-height: 2.2;
+    letter-spacing: normal;
+  }
+
+  [lang="ar"] {
+    font-family: var(--arabic-stack);
+    line-height: 2;
+    letter-spacing: normal;
+  }
+
+  [lang="hi"] {
+    font-family: var(--hindi-stack);
+    line-height: 1.8;
+  }
+
+  [lang="en"] {
+    --reading-stack: var(--latin-reading-stack);
+    font-family: var(--ui-stack);
+    line-height: 1.5;
+  }
+}
+
+.reading {
+  font-family: var(--reading-stack);
+  font-size: 1.0625rem;
+  line-height: 1.7;
+  max-width: var(--measure);
+  text-wrap: pretty;
+}
+
+.reading:lang(ar),
+.reading :lang(ar) {
+  font-family: var(--arabic-stack);
+  font-size: calc(1.125rem * 1.35);
+  line-height: 2;
+}
+
+.reading:lang(ur),
+.reading :lang(ur) {
+  font-family: var(--urdu-stack);
+  font-size: 1.125rem;
+  line-height: 2.35;
+}
+
+.reading:lang(hi),
+.reading :lang(hi) {
+  font-family: var(--hindi-stack);
+  line-height: 1.85;
+}
+
+.headline {
+  font-family: var(--reading-stack);
+  font-weight: 620;
+  line-height: 1.1;
+  letter-spacing: -0.022em;
+  text-wrap: balance;
+}
+
+.headline:lang(ur) {
+  font-family: var(--urdu-stack);
+  font-weight: 500;
+  line-height: 2.1;
+  letter-spacing: normal;
+}
+
+/* ---- base ---------------------------------------------------------------- */
+
+@layer base {
+  *,
+  ::before,
+  ::after {
+    border-color: var(--rule);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+    border-radius: 6px;
+  }
+
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
+
+  ::selection {
+    background: var(--highlight);
+    color: var(--text);
+  }
+}
+
+/* A quiet panel: one hairline and a shadow that is only just there. */
+.panel {
+  border: 1px solid var(--rule);
+  border-radius: var(--card-radius);
+  background: var(--surface);
+  box-shadow: var(--rest-shadow);
+}
+
+/* Small eight-pointed stars on a grid, very faint, behind a large heading only. */
+.tiled {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='56' height='56'%3E%3Cpath fill='none' stroke='%2378837e' stroke-opacity='.16' d='M14 14h28v28H14zM28 8.200 47.800 28 28 47.800 8.200 28z'/%3E%3C/svg%3E");
+  mask-image: radial-gradient(70% 70% at 50% 40%, #000, transparent);
+}
+
+/* ---- movement ------------------------------------------------------------ */
+
+@keyframes appear {
+  from { opacity: 0; }
+}
+
+@keyframes appear-from-end {
+  from { opacity: 0; transform: translateX(var(--from-x, 24px)); }
+}
+
+@keyframes appear-from-below {
+  from { opacity: 0; transform: translateY(6px); }
+}
+
+@keyframes leave {
+  to { opacity: 0; }
+}
+
+[data-motion-in]:not([data-state="closed"]) {
+  animation: appear 180ms var(--ease);
+}
+
+[data-motion-in="side"]:not([data-state="closed"]) {
+  animation: appear-from-end 220ms var(--ease);
+}
+
+[data-motion-in="menu"]:not([data-state="closed"]) {
+  animation: appear-from-below 140ms var(--ease);
+}
+
+[data-motion-in][data-state="closed"] {
+  animation: leave 120ms var(--ease) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 1ms !important;
+    animation-delay: 0ms !important;
+    transition-duration: 1ms !important;
+    transition-delay: 0ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+[data-motion="reduced"] :is(*, ::before, ::after) {
+  animation-duration: 1ms !important;
+  animation-delay: 0ms !important;
+  transition-duration: 1ms !important;
+  transition-delay: 0ms !important;
+  scroll-behavior: auto !important;
+}
