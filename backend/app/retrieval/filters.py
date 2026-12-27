@@ -14,9 +14,9 @@ class SearchQueries:
 
     `asked` is the question as a Companion would have asked it, a whole sentence in each of LANGS: many hadiths
     begin with such a question, and a heap of search words does not find them. `topic` is only the thing the
-    question is about, also in the order of LANGS, because the other words of a question can drown it. `more` holds a few words of
-    other hadiths that could answer the question, in Arabic and in English. The translations of one hadith
-    differ from book to book, but its Arabic words hardly do.
+    question is about, also in the order of LANGS, because the other words of a question can drown it. `more`
+    holds a few words of other hadiths that could answer the question, in Arabic and in English. The
+    translations of one hadith differ from book to book, but its Arabic words hardly do.
     """
 
     en: str
@@ -33,6 +33,12 @@ class SearchQueries:
         topic, asked = (_filled(*zip(texts, LANGS, strict=False)) for texts in (self.topic, self.asked))
         known = [_filled((ar, "ar"), (en, "en")) for ar, en in self.more]
         return [search for search in (topic, asked, *known) if search]
+
+    def twice(self, search: Search) -> bool:
+        """What becomes of somebody stands in the hadiths under many words ("a flag for every betrayer"), so of
+        this question more has to be looked at. For other questions that would only push out better hadiths."""
+        texts = [text for text, _ in search]
+        return texts == [text for text in self.asked if text] and "day of resurrection" in " ".join(texts).lower()
 
 
 def _filled(*texts: tuple[str | None, str]) -> Search:
