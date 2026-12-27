@@ -1,7 +1,9 @@
+import asyncio
 import hashlib
 import json
 from dataclasses import replace
 from itertools import pairwise
+from types import SimpleNamespace
 
 import httpx
 import numpy as np
@@ -9,6 +11,7 @@ import pytest
 from qdrant_client import AsyncQdrantClient
 
 from app.config import ROOT, Settings
+from app.db import warm
 from app.db.hadith_store import HadithStore
 from app.errors import ProviderQuotaError, ProviderUnavailableError
 from app.llm.nvidia import ModelGoneError, NvidiaHttp, RateLimiter
@@ -361,26 +364,57 @@ async def test_missing_local_file_skips_the_embedding_call(store, tmp_path):
     assert not result.semantic_available and "bukhari:2" in result.hadith_ids
 
 
-async def test_failed_reranker_rests_then_is_tried_again():
-    calls, now = [], [0.0]
+async def test_failed_reranker_rests_then_is_tried_again_in_the_background():
+    calls, now, works = [], [0.0], [False]
 
     def handler(_):
         calls.append(1)
-        return httpx.Response(500)
+        return httpx.Response(200, json={"rankings": [{"index": 0, "logit": 2.0}]}) if works[0] else httpx.Response(500)
 
     reranker = NvidiaReranker(http_with(handler), "http://x", "m", clock=lambda: now[0])
     for _ in range(3):
         assert await reranker.score("q", ["a"]) is None
     assert len(calls) == 1
-    now[0] = 301
-    await reranker.score("q", ["a"])
-    assert len(calls) == 2
-    now[0] = 899  # the second pause is twice as long
-    await reranker.score("q", ["a"])
-    assert len(calls) == 2
-    now[0] = 902
-    await reranker.score("q", ["a"])
-    assert len(calls) == 3
+
+    async def ask_at(moment):
+        now[0] = moment
+        before = len(calls)
+        scores = await reranker.score("q", ["a"])
+        waited = len(calls) - before  # calls that the question itself had to wait for
+        if reranker._probe:
+            await reranker._probe
+        return scores, waited
+
+    assert await ask_at(301) == (None, 0) and len(calls) == 2
+    assert await ask_at(899) == (None, 0) and len(calls) == 2  # the second pause is twice as long
+    works[0] = True
+    assert await ask_at(902) == (None, 0) and len(calls) == 3
+    assert await ask_at(903) == ([2.0], 1)  # it is back
+
+
+async def test_search_data_stays_in_memory_while_somebody_is_there(store, monkeypatch):
+    warmed, now = [], [100.0]
+    monkeypatch.setattr(warm, "AGAIN_AFTER", 0)
+    monkeypatch.setattr(warm, "STAY_WARM", 3)
+    monkeypatch.setattr(warm, "time", SimpleNamespace(monotonic=lambda: now[0]))
+
+    async def once():
+        warmed.append(1)
+        now[0] += 1
+        raise OSError("a disk error must not reach anybody")
+
+    keeper = warm.KeepWarm(once)
+    assert warmed == []  # nobody is there yet
+    keeper.wake()
+    keeper.wake()  # the same user again: still one task
+    await keeper._task
+    assert len(warmed) == 3  # and then an idle server lets go
+    keeper.wake()
+    await keeper._task
+    assert len(warmed) == 6
+    embedder, index = local_embedder(), LocalVectorIndex({})
+    await HybridRetriever(store, embedder, index, NoReranker(), Settings(_env_file=None)).warm()
+    assert embedder._tokenizer.seen == []  # without vectors there is nothing to compare
 
 
 class FakeEncoding:
