@@ -1,58 +1,16 @@
-import localFont from "next/font/local";
+import { Amiri, Anek_Devanagari, Anek_Latin, Gentium_Book_Plus, Gulzar, Noto_Nastaliq_Urdu, Tiro_Devanagari_Hindi } from "next/font/google";
 
-// Every file is served from our own origin. `unicode-range` makes the browser download the
-// Arabic, Urdu and Devanagari files only when a page really contains those letters.
-// Next.js reads these settings while building, so every value has to be written out in place.
+// Next.js downloads these files while building and serves them from our own address. The browser
+// loads the Arabic, Urdu and Hindi files only when a page contains those letters.
+// `adjustFontFallback` stays off: its stand-in would come before Amiri and draw the sign ﷺ, which
+// Gentium and Anek do not have. The stacks are in design.css.
 
-export const grotesk = localFont({
-  src: "../styles/fonts/schibsted-grotesk-latin-wght-normal.woff2",
-  weight: "400 900",
-  variable: "--font-grotesk",
-  display: "swap",
-  preload: true,
-  adjustFontFallback: "Arial",
-});
+const gentium = Gentium_Book_Plus({ weight: ["400", "700"], subsets: ["latin", "latin-ext"], variable: "--font-gentium", display: "swap", adjustFontFallback: false });
+const anek = Anek_Latin({ subsets: ["latin", "latin-ext"], variable: "--font-anek", display: "swap", adjustFontFallback: false });
+const amiri = Amiri({ weight: "400", subsets: ["arabic"], variable: "--font-amiri", display: "swap", preload: false, adjustFontFallback: false });
+const gulzar = Gulzar({ weight: "400", subsets: ["arabic"], variable: "--font-gulzar", display: "swap", preload: false, adjustFontFallback: false });
+const nastaliq = Noto_Nastaliq_Urdu({ subsets: ["arabic"], variable: "--font-nastaliq", display: "swap", preload: false, adjustFontFallback: false });
+const tiro = Tiro_Devanagari_Hindi({ weight: "400", subsets: ["devanagari"], variable: "--font-tiro", display: "swap", preload: false, adjustFontFallback: false });
+const anekHindi = Anek_Devanagari({ subsets: ["devanagari"], variable: "--font-anek-hindi", display: "swap", preload: false, adjustFontFallback: false });
 
-export const groteskExt = localFont({
-  src: "../styles/fonts/schibsted-grotesk-latin-ext-wght-normal.woff2",
-  weight: "400 900",
-  variable: "--font-grotesk-ext",
-  display: "swap",
-  preload: false,
-  adjustFontFallback: false,
-  declarations: [{ prop: "unicode-range", value: "U+100-130, U+132-148, U+14A-151, U+154-17F, U+18F, U+192, U+1CD-1DC, U+218-21B, U+259, U+2BC, U+2BE-2BF, U+2C7, U+304, U+323, U+1E0C-1E0F, U+1E20-1E25, U+1E2A-1E2B, U+1E36-1E37, U+1E40-1E47, U+1E5A-1E5B, U+1E60-1E63, U+1E6C-1E6F, U+1E80-1E85, U+1E8E-1E8F, U+1E92-1E97, U+1EF2-1EF9" }],
-});
-
-export const amiri = localFont({
-  src: "../styles/fonts/amiri-arabic-400-normal.woff2",
-  weight: "400",
-  variable: "--font-amiri",
-  display: "swap",
-  preload: false,
-  adjustFontFallback: false,
-  declarations: [{ prop: "unicode-range", value: "U+600-6FF, U+750-77F, U+870-88E, U+890-891, U+897-8FF, U+200C-200F, U+FB50-FDFF, U+FE70-FEFC" }],
-});
-
-export const nastaliq = localFont({
-  src: "../styles/fonts/noto-nastaliq-urdu-arabic-wght-normal.woff2",
-  weight: "400 700",
-  variable: "--font-nastaliq",
-  display: "swap",
-  preload: false,
-  adjustFontFallback: false,
-  declarations: [{ prop: "unicode-range", value: "U+600-6FF, U+750-77F, U+870-88E, U+890-891, U+897-8FF, U+200C-200F, U+FB50-FDFF, U+FE70-FEFC" }],
-});
-
-export const devanagari = localFont({
-  src: "../styles/fonts/tiro-devanagari-hindi-devanagari-400-normal.woff2",
-  weight: "400",
-  variable: "--font-devanagari",
-  display: "swap",
-  preload: false,
-  adjustFontFallback: false,
-  declarations: [{ prop: "unicode-range", value: "U+900-97F, U+20B9, U+25CC, U+A830-A839, U+A8E0-A8FF" }],
-});
-
-export const fontVariables = [grotesk, groteskExt, amiri, nastaliq, devanagari]
-  .map((font) => font.variable)
-  .join(" ");
+export const fontVariables = [gentium, anek, amiri, gulzar, nastaliq, tiro, anekHindi].map((font) => font.variable).join(" ");
