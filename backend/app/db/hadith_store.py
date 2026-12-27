@@ -45,6 +45,7 @@ class Hadith:
     is_introduction: bool
     grades: tuple[Grade, ...]
     cut_translation: bool = False  # the source's English text ends in the middle of a word
+    points_to: str | None = None  # it only says that this hadith was narrated another way; "" if unknown
 
 
 class HadithStore:
@@ -55,7 +56,7 @@ class HadithStore:
             raise FileNotFoundError(f"{path} is missing; run scripts/ingest.py first")
         with sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True) as db:
             tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master")}
-        if not {"urdu_words", "cut_translations"} <= tables:
+        if not {"urdu_words", "cut_translations", "pointers"} <= tables:
             raise RuntimeError(f"{path} has no word list; run scripts/ingest.py --word-list")
         self._path = path
         self._uri = f"{path.resolve().as_uri()}?mode=ro"
@@ -77,10 +78,15 @@ class HadithStore:
     def vocabulary(self) -> Vocabulary:
         return Vocabulary.load(self.connection())
 
+    @cached_property
+    def pointers(self) -> dict[str, str]:
+        """Hadiths that only point at another one, and that hadith or "" if it is unknown."""
+        return dict(tuple(row) for row in self.connection().execute("SELECT hadith_id, points_to FROM pointers"))
+
     def warm_up(self) -> None:
         """Read the file once so the first user does not wait for a slow disk."""
         read_ahead(self._path)
-        _ = self.vocabulary
+        _ = self.vocabulary, self.pointers
 
     def close(self) -> None:
         with self._lock:
@@ -105,7 +111,7 @@ class HadithStore:
         cut = db.execute(f"SELECT hadith_id FROM cut_translations WHERE hadith_id IN ({marks})", ids)
         cut_ids = {row["hadith_id"] for row in cut}
         found = {
-            row["hadith_id"]: _to_hadith(row, grades.get(row["hadith_id"], []), cut_ids)
+            row["hadith_id"]: _to_hadith(row, grades.get(row["hadith_id"], []), cut_ids, self.pointers)
             for row in rows
         }
         return [found[hadith_id] for hadith_id in ids if hadith_id in found]
@@ -181,7 +187,9 @@ class HadithStore:
         return [(row["collection"], row["book_number"]) for row in rows]
 
 
-def _to_hadith(row: sqlite3.Row, grades: list[Grade], cut_ids: set[str]) -> Hadith:
+def _to_hadith(
+    row: sqlite3.Row, grades: list[Grade], cut_ids: set[str], pointers: dict[str, str]
+) -> Hadith:
     if content_hash(row["text_ar"], row["text_en"], row["text_ur"]) != row["content_sha256"]:
         logger.error("content hash mismatch for %s", row["hadith_id"])
         raise IntegrityError(row["hadith_id"])
@@ -197,4 +205,5 @@ def _to_hadith(row: sqlite3.Row, grades: list[Grade], cut_ids: set[str]) -> Hadi
         is_introduction=bool(row["is_introduction"]),
         grades=tuple(grades),
         cut_translation=row["hadith_id"] in cut_ids,
+        points_to=pointers.get(row["hadith_id"]),
     )
