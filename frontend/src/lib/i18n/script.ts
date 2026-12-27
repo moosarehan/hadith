@@ -9,6 +9,9 @@ const LATIN = /[A-Za-z\u00C0-\u024F\u1E00-\u1EFF]/g;
 
 export type TextLanguage = "ar" | "ur" | "hi" | "en";
 
+/** True as soon as one letter is Arabic or Urdu. The field where a question is written uses it. */
+export const isRightToLeft = (text: string) => /[\u0600-\u06FF]/.test(text);
+
 export function detectLanguage(text: string): TextLanguage {
   const count = (pattern: RegExp) => text.match(pattern)?.length ?? 0;
   const arabic = count(ARABIC_SCRIPT);
