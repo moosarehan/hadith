@@ -1,0 +1,59 @@
+.star {
+  display: block;
+  overflow: visible;
+}
+
+.recess {
+  fill: var(--star-recess, var(--surface-sunk));
+}
+
+.piece {
+  fill: var(--star-piece, var(--tile-emerald));
+  transform-box: view-box;
+  transform-origin: 0 0;
+  transition: transform 420ms var(--ease);
+}
+
+.centre {
+  fill: var(--star-centre, var(--tile-jade));
+}
+
+/* Searching: the eight outer pieces lift and spread. */
+.star[data-star="searching"] .piece:not(.centre) {
+  transform: translate(calc(var(--x) * 0.24px), calc(var(--y) * 0.24px));
+  transition-delay: calc(var(--i) * 30ms);
+}
+
+/* Checking: they come back one after another. */
+.star[data-star="checking"] .piece:not(.centre) {
+  transition-delay: calc(var(--i) * 170ms);
+}
+
+/* Verifying: the centre turns and locks. */
+.star[data-star="verifying"] .centre,
+.star[data-star="done"] .centre {
+  transform: rotate(45deg);
+}
+
+.star[data-star="rest"] .piece,
+.star[data-star="error"] .piece {
+  transition-duration: 700ms;
+}
+
+/* Not found: one place stays open. */
+.star[data-star="notFound"] .piece[style*="--i:1"],
+.star[data-star="notFound"] .piece[style*="--i: 1"] {
+  transform: translate(calc(var(--x) * 0.34px), calc(var(--y) * 0.34px));
+  opacity: 0.55;
+}
+
+/* Done: one soft pass of light, then rest. */
+.star[data-star="done"] .piece {
+  animation: light 900ms var(--ease) 1;
+}
+
+@keyframes light {
+  45% {
+    fill: var(--star-light, #8fe0c4);
+  }
+}
