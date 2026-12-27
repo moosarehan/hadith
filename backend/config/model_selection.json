@@ -1,0 +1,39 @@
+{
+  "winner": "qwen/qwen4-35b-a3b",
+  "fallback": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "methods": {
+    "nvidia/nemotron-3.5-super-vl-120b-a12b": "json_schema",
+    "qwen/qwen4-35b-a3b": "json_schema"
+  },
+  "date": "2026-12-24T23:16:29.719175+00:00",
+  "scores": [
+    {
+      "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+      "total": 98.63,
+      "median_latency": 9.990702850016532,
+      "failure_rate": 0.0,
+      "invented_citation": false,
+      "checks": {
+        "routing": 1.0,
+        "grading": 0.9921259842519685,
+        "grounded": 0.953125,
+        "language": 1.0,
+        "structured": 1.0
+      }
+    },
+    {
+      "model": "qwen/qwen4-35b-a3b",
+      "total": 98.04,
+      "median_latency": 4.3383392499818,
+      "failure_rate": 0.0,
+      "invented_citation": false,
+      "checks": {
+        "routing": 1.0,
+        "grading": 0.984251968503937,
+        "grounded": 0.9375,
+        "language": 1.0,
+        "structured": 1.0
+      }
+    }
+  ]
+}
