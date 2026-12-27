@@ -525,6 +525,8 @@
 آیات = aayaat
 آیت = aayat
 آیۃ = Aayat
+ایلیا = Ilya
+ایلیاء = Ilya
 بئر = bir
 با = ba
 باب = baab
@@ -598,6 +600,7 @@
 بتوں = buton
 بحینہ = Buhaina
 بدیل = Budail
+براءت = bara'at
 براق = Buraq
 بردہ = Burda
 برزہ = Barza
@@ -922,6 +925,10 @@
 بےصبری = besabri
 بےوقوف = bewaqoof
 بےوقوفی = bewaqoofi
+لپٹا = lipta
+لپٹی = lipti
+لپٹے = lipte
+نون = Noon
 پا = pa
 پابند = paband
 پابندی = pabandi
@@ -3042,6 +3049,7 @@
 عبید = Ubaid
 عبیداللہ = Ubaidullah
 عبیدہ = Ubaida
+عتاب = itaab
 عتبان = Itban
 عتبہ = Utba
 عتمہ = atama
@@ -4079,6 +4087,7 @@
 مذی = mazi
 مربد = Mirbad
 مربع = Mirba
+مرتکب = murtakib
 مرداس = Mirdas
 مزابنہ = muzabana
 مزفت = muzaffat
@@ -4974,6 +4983,7 @@
 یلملم = Yalamlam
 یمان = Yaman
 یمانی = Yamani
+یوشع = Yusha
 یکساں = yaksaan
 یمن = Yaman
 یوسف = Yusuf
@@ -5149,6 +5159,7 @@
 و علیکم السلام = Walaikum Assalam
 وعلیک السلام = Walaikas Salam
 وعلیکم السلام = Walaikum Assalam
+ٹھوکر = thokar
 یرحمک اللہ = yarhamukAllah
 یوم النحر = Yaumun Nahr
 یوم عاشوراء = yaum-e-Ashura
