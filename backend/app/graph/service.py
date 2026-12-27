@@ -3,7 +3,7 @@
 import asyncio
 import logging
 import re
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 
 from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.graph.state import CompiledStateGraph
@@ -15,8 +15,6 @@ from app.notices import message as notice_text
 
 logger = logging.getLogger(__name__)
 RECURSION_LIMIT = 40
-WORD_SECONDS = 0.035
-TEXT_SECONDS = 3.0  # a long answer goes out faster, so that nobody waits for it
 _END = ("", None)
 # The nodes that settle which hadiths the answer will stand on.
 _EVIDENCE_NODES = ("refine", "lookup")
@@ -32,9 +30,15 @@ _STATUS_AFTER = {
 
 
 class ChatService:
-    def __init__(self, graph: CompiledStateGraph, store: HadithStore) -> None:
+    def __init__(
+        self,
+        graph: CompiledStateGraph,
+        store: HadithStore,
+        wake: Callable[[], None] = lambda: None,
+    ) -> None:
         self._graph = graph
         self._store = store
+        self._wake = wake  # brings the search data back into memory while the question is being read
         self._busy: set[str] = set()
 
     async def answer(self, conversation_id: str, message: str) -> AnswerOut:
@@ -78,21 +82,9 @@ class ChatService:
             if reply is None:
                 raise RuntimeError("the graph finished without a reply")
             answer = await asyncio.to_thread(self._to_answer, reply)
-            answer_events = _answer_events(answer)
-            words = sum(name == "token" for name, _ in answer_events)
-            pace = min(WORD_SECONDS, TEXT_SECONDS / max(words, 1))
-            clock = asyncio.get_running_loop().time
-            due = clock()
-            for event in answer_events:
+            # The text is finished and checked by now, so nobody has to wait for any part of it.
+            for event in _answer_events(answer):
                 events.put_nowait(event)
-                if event[0] == "token":
-                    # The text is finished and checked by now. Sent all at once it would appear in one
-                    # block, so it goes out at a pace that the eye can follow. A sleep shorter than
-                    # the clock's step (15 ms on Windows) does not wait at all, so a long answer
-                    # sends a few words and then waits for all of them.
-                    due += pace
-                    if (wait := due - clock()) >= WORD_SECONDS:
-                        await asyncio.sleep(wait)
         except AppError as exc:
             events.put_nowait(("error", error_body(exc.code, exc.message)["error"]))
         except Exception:
@@ -132,6 +124,7 @@ class ChatService:
         if conversation_id in self._busy:
             raise AppError(409, "conversation_busy", "This conversation is still answering")
         self._busy.add(conversation_id)
+        self._wake()
 
     def _to_history(self, messages: list) -> list[HistoryItem]:
         return [
