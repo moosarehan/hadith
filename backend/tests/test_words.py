@@ -46,6 +46,11 @@ def test_a_word_that_only_looks_alike_is_found(roman, urdu):
     ("جو لوگ مسجد میں ہوں، وہ بھائی بن جائیں۔", "Jo log masjid mein hon, woh bhai ban jayein."),
     ("کیا اللہ کی قسم تین قسم کے لوگ آئے؟", "Kya Allah ki qasam teen qism ke log aaye?"),
     ("والدین سے حسن سلوک کرو۔ اہل بیت سے محبت کرو۔", "Walidain se husn-e-sulook karo. Ahl-e-bait se mohabbat karo."),
+    ("تم جانتے ہو کہ غیبت کیا ہے؟ وہ کیا کہتے ہیں؟", "Tum jante ho ke gheebat kya hai? Woh kya kehte hain?"),
+    ("اللہ نے اسے حرام کیا ہے۔ ثابت ہوا۔", "Allah ne usay haram kiya hai. Sabit hua."),
+    ("حسان بن ثابت اور عبداللہ بن ابی بن سلول", "Hassan bin Sabit aur Abdullah bin Ubayy bin Salul"),
+    ("ابی بن کعب اور علی بن ابی طالب کی براءت", "Ubayy bin Kaab aur Ali bin Abi Talib ki bara'at"),
+    ("بےگناہ بچہ، بےشک", "Begunah bachcha, beshak"),
     # Endings, names and words that no list knows
     ("تصویروں کی چنگاریاں ابوذر اور ابوقلابہ نے ۱۰ بار دیکھیں۔", "Tasveeron ki chingariyan Abu Zar aur Abu Qalaba ne 10 baar dekhein."),
     ("fatwa نہیں", "Fatwa nahi"),
