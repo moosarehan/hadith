@@ -9,7 +9,7 @@ from app.corpus.normalize import normalize
 from app.db.hadith_store import Hadith
 from app.graph.compare import compare
 from app.graph.nodes.generate import about
-from app.graph.state import ChatState, GraphDeps
+from app.graph.state import ChatState, GraphDeps, is_ruling
 from app.language import LANGUAGE_NAMES, foreign_words, written_language
 from app.romanize import romanize
 
@@ -124,7 +124,7 @@ async def verify(state: ChatState, deps: GraphDeps) -> dict:
     if state["regeneration_count"] < deps.settings.max_regenerations:
         return _failed(checked, "", only_some=True)
     # A partial answer to a question about a ruling could mislead, so there it is all or nothing.
-    if good and state["route"] != "fatwa":
+    if good and not is_ruling(state):
         return _passed(good, state) | {"notices": [*state["notices"], "partly_verified"]}
     return _failed(checked, "Statements could not be verified.")
 
