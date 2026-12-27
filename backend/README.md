@@ -52,17 +52,45 @@ uv run uvicorn app.main:create_app --factory --port 8000
 
 ### Speed
 
-NVIDIA's free tier takes only a few calls a minute for each model, and it counts refused calls too. So three
+NVIDIA's free tier takes only a few calls a minute for each model, and it counts refused calls too. So several
 models share the work (`eval/models.md`): `LLM_MODEL` understands the question and writes, `LLM_GRADING_MODEL`
-decides which hadiths are about it, `LLM_CHECKING_MODEL` compares every sentence with its hadiths.
+decides which hadiths are about it, `LLM_CHECKING_MODEL` compares every sentence with its hadiths. It takes several
+names in order of trust, and the later ones also help out with everything but the text itself.
 
 - A refused request (429) stops the calls to that model for 2 to 16 seconds, doubling each time. After 6
-  seconds, or 14 for the text itself, the next model takes over. The refused one rests for half a minute, and
-  twice as long each time it refuses again, up to eight minutes.
-- A request that NVIDIA has not answered after some seconds is sent a second time, and the first answer is used.
+  seconds, or 14 for the text itself, the next model takes over. A check goes to the next model at once: in 15
+  waves of refusals the checking model came back within 6 seconds only once. If all refuse, each gets one more
+  turn, `LLM_MODEL` last and longest. The refused one rests for half a
+  minute, and twice as long each time it refuses again, up to eight minutes.
+- A request that NVIDIA has not answered after 5 to 12 seconds, depending on the task, is sent a second time, and
+  the first answer is used. If neither arrives within 10 seconds, the next model is asked as well, except for the
+  text itself.
+- A reranker that failed is tried again in the background, so no question waits for it.
+- While somebody uses the app, the search data is read once a minute (`app/db/warm.py`). Otherwise Windows moves it
+  to the page file, and the first search after a pause took more than a minute on a laptop with a hard disk. It
+  starts when the list of conversations is opened and stops 15 minutes after the last sign of a user.
 - If no model answers, the user sees the hadiths and a notice that the explanation could not be written now.
 - `LLM_THINKING=false` is the default. `true` lets every step reason first, which took about three minutes per
   answer. The comparison always reasons, because it overlooks wrong words otherwise (`eval/checker.md`).
+
+### Follow-ups
+
+Every answer is saved with the ids of its hadiths, so a conversation knows what stands on the screen.
+`app/graph/memory.py` counts there in code, without a model:
+
+- "chauthi hadith samjhao", "explain the 2nd one", "1 hadees 1 question ko easy explain krdo" mean exactly that
+  hadith, in the order in which the website shows them: first as the answer cites them, then the rest, then those
+  behind "show more". Explaining one hadith does not change the list.
+- "hadees 1 2 aur 3 teeno smjhadu" means these three. Roman Urdu is written in many ways, so code also compares
+  words by their consonants, and what it still does not know the model decides.
+- "is ko English mein karo", "Roman Urdu mein", "اردو میں" repeat the last explanation in that language. Without
+  such a wish, an answer is in the language of the message.
+- Asked once more in the same language, the explanation becomes simpler.
+- A number that was not shown gets a fixed sentence that says how many there were.
+
+A message that asks something else, such as "what is the reward in the second hadith?", also goes to the model,
+which gets the same numbered list. The hadith and its translations always come from the database, letter for
+letter. Only the explanation is written by a model, and it is checked like every answer.
 
 ### Vector storage
 
@@ -103,6 +131,8 @@ With a server running, `scripts/smoke_server.py` exercises it over HTTP.
 - The LLM returns ids only. `HadithStore.get_many` is the one path for hadith text, and it checks
   the stored SHA-256 on every read.
 - A hadith is kept whole or dropped whole (`refine_evidence` returns ids only).
+- Of the hadiths that answer equally directly, sahih and hasan ones come before weak and disputed ones. A side
+  of the topic for which only weaker reports were found still gets its turn, and every card shows its grade.
 - Routing fallbacks, CRAG states, loop limits, grades and notices are decided by code.
 - Answer tokens are streamed only after verification passes. The hadiths themselves are sent as soon
   as they are chosen, before the explanation is written.
