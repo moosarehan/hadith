@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
 Route = Literal["exact_lookup", "hadith_topic", "fatwa", "general"]
 Collection = Literal["bukhari", "muslim", "abudawud", "tirmidhi", "nasai", "ibnmajah"]
@@ -29,12 +29,19 @@ class ContextualizedQuestion(BaseModel):
     clarifying_question: str = ""
 
 
+class KnownHadith(BaseModel):
+    """What the model remembers of a hadith. It is only compared with the stored texts, never shown."""
+
+    arabic: str = Field("", description="3 to 6 words in a row of its Arabic text that no other hadith has")
+    english: str = Field(description="the same hadith in at most 12 plain English words")
+
+
 class RouteDecision(BaseModel):
     model_config = ConfigDict(
         json_schema_extra={
             "required": [
                 "meaning", "route", "topic_en", "topic_ur", "topic_ar", "modern",
-                "query_en", "query_ur", "query_ar", "other_queries",
+                "query_en", "query_ur", "asked_ar", "asked_en", "asked_ur", "other_hadiths",
             ]
         }
     )  # fmt: skip
@@ -48,9 +55,11 @@ class RouteDecision(BaseModel):
     modern: bool = Field(False, description="was this thing unknown in the Prophet's time?")
     query_en: str = ""
     query_ur: str = ""
-    query_ar: str = ""
-    other_queries: list[str] = Field(
-        default_factory=list, description="2 or 3 short English searches, each for another hadith"
+    asked_ar: str = Field("", description="the question as a Companion would have asked the Prophet")
+    asked_en: str = Field("", description="the same sentence in English")
+    asked_ur: str = Field("", description="the same sentence in Urdu script")
+    other_hadiths: list[KnownHadith] = Field(
+        default_factory=list, description="5 well-known hadiths that answer the question, to search for them"
     )
     collections: list[Collection] = Field(default_factory=list)
     chapter: str = ""
@@ -63,8 +72,13 @@ class GeneralAnswer(BaseModel):
 
 
 class DocumentGrade(BaseModel):
+    model_config = ConfigDict(json_schema_extra={"required": ["hadith", "answer", "grade"]})
+
     hadith: int = Field(description="the number of the hadith")
-    grade: Literal["relevant", "partial", "irrelevant"]
+    answer: str = Field(
+        "", description="the answer to the question that stands in this hadith, in 3 to 10 words; empty if none does"
+    )
+    grade: Literal["direct", "relevant", "partial", "irrelevant"]
 
 
 class DocumentGrades(BaseModel):
@@ -81,16 +95,37 @@ class DocumentGrades(BaseModel):
     )
 
 
+_AT_MOST: dict[str, JsonValue] = {"maxItems": 16}
+
+
+class BestHadiths(BaseModel):
+    """Numbers of hadiths. Without a limit the model now and then goes on writing numbers without an end."""
+
+    repeats: list[int] = Field(
+        default_factory=list, description="they only say again what another one says", json_schema_extra=_AT_MOST
+    )
+    best: list[int] = Field(
+        description="they answer exactly the question, the most direct one first", json_schema_extra=_AT_MOST
+    )
+    also: list[int] = Field(
+        default_factory=list, description="they answer a side of it", json_schema_extra=_AT_MOST
+    )
+
+
 class RewrittenQueries(BaseModel):
     model_config = ConfigDict(
-        json_schema_extra={"required": ["query_en", "query_ur", "query_ar", "other_queries"]}
+        json_schema_extra={
+            "required": ["query_en", "query_ur", "asked_ar", "asked_en", "asked_ur", "other_hadiths"]
+        }
     )
 
     query_en: str = Field(min_length=1)
     query_ur: str = Field(min_length=1)
-    query_ar: str = ""
-    other_queries: list[str] = Field(
-        default_factory=list, description="2 or 3 short English searches, each for another hadith"
+    asked_ar: str = ""
+    asked_en: str = ""
+    asked_ur: str = ""
+    other_hadiths: list[KnownHadith] = Field(
+        default_factory=list, description="5 more well-known hadiths that answer the question"
     )
 
 
@@ -120,6 +155,15 @@ class Explanation(Draft):
 
 class RepairedStatement(Statement):
     statement: int = Field(description="the number of the statement that this replaces")
+
+
+class OwnWord(BaseModel):
+    word: str = Field(description="the word as it was given")
+    own: str = Field(description="what has to stand in its place, in the language and script of the text")
+
+
+class OwnWords(BaseModel):
+    words: list[OwnWord]
 
 
 class Repairs(BaseModel):
