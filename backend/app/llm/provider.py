@@ -5,7 +5,7 @@ import json
 import logging
 import re
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, replace
 from typing import Protocol, TypeVar
 
@@ -40,11 +40,19 @@ LONGEST_REST = 480.0
 SHORT_PATIENCE = 6.0
 # The main model writes clearly better Urdu, so for the text itself it is worth a longer wait.
 WRITER_PATIENCE = 14.0
-WRITING = ("generate", "repair")
+WRITING = ("generate", "explain", "translate", "repair")
 QUICK_TIMEOUT = 45.0  # for a task that would reason but may not
 # Without reasoning an answer takes seconds, but NVIDIA sometimes never sends it. After this wait the
-# same request is sent a second time, and whichever answers first is used.
-SECOND_REQUEST_AFTER = 12.0
+# same request is sent a second time, and whichever answers first is used. Nine of ten answers to the short
+# tasks are there by then, so the second request is rare.
+SECOND_REQUEST_AFTER = {
+    "contextualize": 6.0, "route": 6.0, "general_answer": 6.0, "rewrite_query": 6.0,
+    "grade_documents": 6.0, "generate": 8.0, "explain": 8.0, "translate": 8.0, "repair": 8.0,
+}  # fmt: skip
+LONGEST_WAIT = 12.0
+# Sometimes a model answers neither of the two. For everything but the text itself the next model is then asked
+# as well. The text has no equal second writer, so the main model gets a third request instead.
+OTHER_MODEL_AFTER = 10.0
 _THOUGHTS = re.compile(r"<think>.*?</think>", re.DOTALL)
 
 
@@ -66,6 +74,8 @@ TASKS = {
     "rewrite_query": Task(False, 20, 800),
     "grade_documents": Task(True, 120, 8000),
     "generate": Task(True, 120, 8000),
+    "explain": Task(True, 120, 8000),
+    "translate": Task(True, 120, 8000),
     "repair": Task(True, 120, 8000),
     "verify": Task(True, 120, 8000, budget=250),
 }
@@ -79,6 +89,14 @@ def thinking_options(model: str, enabled: bool, budget: int = 0) -> dict:
         return {"chat_template_kwargs": {"enable_thinking": True}, "reasoning_budget": budget}
     name = "thinking" if model.startswith("moonshotai/") else "enable_thinking"
     return {"chat_template_kwargs": {name: enabled and not budget}}
+
+
+def _patience(task: str, model: str, usable: Sequence[str]) -> float:
+    if task == "verify" and model == usable[0]:
+        # A checking model answered within 6 seconds of a refusal only once in 15 waves, and the next one
+        # is nearly as good, so nobody waits for it.
+        return 0.0
+    return WRITER_PATIENCE if task in WRITING else SHORT_PATIENCE
 
 
 class StructuredOutputError(ProviderUnavailableError):
@@ -170,16 +188,43 @@ class LlmClient:
 
     async def structured(self, task: str, data: dict, schema: type[S]) -> S:
         """Ask the model for this task. The next one is asked only when it is down or refuses."""
-        wanted = (self.choice.by_task.get(task), self.choice.primary, self.choice.fallback)
+        own = self.choice.by_task.get(task, ())
+        # The models that check may also help out with everything but the text itself.
+        helpers = () if task in WRITING else self.choice.by_task.get("verify", ())
+        wanted = (*own, self.choice.primary, self.choice.fallback, *helpers)
         now = time.monotonic()
         known = [m for m in dict.fromkeys(filter(None, wanted)) if m not in self.gone]
         resting = [m for m in known if self._resting_until.get(m, 0) > now]
         # A model that only refused may answer again by the time that the others have failed.
         usable = [m for m in known if m not in resting] + [m for m in resting if m in self._refused]
+        asked: list[str] = []
+        if task in WRITING or self._thinking or len(usable) < 2:
+            return await self._in_turn(task, data, schema, usable, asked)
+
+        async def others() -> S:
+            logger.info("%s %s gives no answer; asking the next model too", asked[-1], task)
+            rest = [m for m in usable if m not in asked] or [m for m in usable if m != asked[-1]]
+            return await self._in_turn(task, data, schema, rest, [])
+
+        return await first_answer(
+            lambda: self._in_turn(task, data, schema, usable, asked), others, OTHER_MODEL_AFTER
+        )
+
+    async def _in_turn(
+        self, task: str, data: dict, schema: type[S], usable: list[str], asked: list[str]
+    ) -> S:
+        """Ask one model after the other until one answers. `asked` tells how far it has come."""
+        turns = [(m, _patience(task, m, usable)) for m in usable]
+        # Every model may refuse for some seconds. Then each gets one more turn, the main one last and
+        # longest: by then it has had time to recover, which waiting for one model alone would not give it.
+        last = self.choice.primary if self.choice.primary in usable else next(iter(usable), "")
+        turns += [(m, 0.0) for m in reversed(usable) if m != last] + [(last, None)] * bool(usable)
         failure: AppError = ProviderUnavailableError()
-        for model in usable:  # empty while every model is down: fail at once
-            patience = WRITER_PATIENCE if task in WRITING else SHORT_PATIENCE
-            if model == usable[-1]:
+        for turn, (model, patience) in enumerate(turns):  # empty while every model is down
+            if turn >= len(usable) and model not in self._refused:
+                continue  # it is down or gives no usable answer, so asking again would not help
+            asked.append(model)
+            if len(usable) == 1 and turn == 0:
                 patience = None
             try:
                 done = await self.complete(model, task, data, schema, patience)
@@ -277,8 +322,8 @@ class LlmClient:
             return await once()
 
         async def quick() -> AIMessage:
-            wait = min(SECOND_REQUEST_AFTER, settings.timeout / 4)
-            return await first_answer(once, again, wait)
+            wait = SECOND_REQUEST_AFTER.get(task, min(LONGEST_WAIT, settings.timeout / 4))
+            return await first_answer(once, again, wait, more=2 if task in WRITING else 1)
 
         call = once if settings.thinking else quick
         reply = await with_retries(self._limiter, call, model, task, attempts=2, patience=patience)
@@ -294,19 +339,29 @@ class LlmClient:
 
 
 async def first_answer(
-    call: Callable[[], Awaitable[T]], again: Callable[[], Awaitable[T]], wait: float
+    call: Callable[[], Awaitable[T]], again: Callable[[], Awaitable[T]], wait: float, more: int = 1
 ) -> T:
-    """Start `again` only if `call` is still running after `wait` seconds. The first success wins."""
+    """Start `again` every `wait` seconds, at most `more` times, while nothing has answered.
+
+    The first success wins. If `call` fails before that, its failure is raised at once.
+    """
     tasks = [asyncio.ensure_future(call())]
+    pending = set(tasks)
+    failure: Exception = ProviderFailure(None)
     try:
-        done, _ = await asyncio.wait(tasks, timeout=wait)
-        if not done:
-            tasks.append(asyncio.ensure_future(again()))
-        for finished in asyncio.as_completed(tasks):
-            try:
-                return await finished
-            except ProviderFailure as exc:
-                failure = exc
+        while pending:
+            done, pending = await asyncio.wait(
+                pending, timeout=wait if more else None, return_when=asyncio.FIRST_COMPLETED
+            )
+            for task in done:
+                try:
+                    return task.result()
+                except (ProviderFailure, AppError) as exc:
+                    failure = exc
+            if not done:
+                more -= 1
+                tasks.append(asyncio.ensure_future(again()))
+                pending.add(tasks[-1])
         raise failure
     finally:
         for task in tasks:
