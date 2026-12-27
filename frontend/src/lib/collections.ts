@@ -1,14 +1,16 @@
 /**
  * The collections the backend ships with. Used for names when nobody is signed in, because
- * `/collections` needs an account, and to recognise a collection from a citation.
+ * `/collections` needs an account, and to recognise a collection from a citation. The counts are
+ * those of the dataset. They also decide how thick a volume is. The backend's own counts replace
+ * them on the page as soon as they are known.
  */
 export const COLLECTIONS = [
-  { id: "bukhari", name: "Sahih al-Bukhari" },
-  { id: "muslim", name: "Sahih Muslim" },
-  { id: "abudawud", name: "Sunan Abi Dawud" },
-  { id: "tirmidhi", name: "Jami at-Tirmidhi" },
-  { id: "nasai", name: "Sunan an-Nasai" },
-  { id: "ibnmajah", name: "Sunan Ibn Majah" },
+  { id: "bukhari", name: "Sahih al-Bukhari", count: 7583 },
+  { id: "muslim", name: "Sahih Muslim", count: 7481 },
+  { id: "abudawud", name: "Sunan Abi Dawud", count: 5274 },
+  { id: "tirmidhi", name: "Jami at-Tirmidhi", count: 3989 },
+  { id: "nasai", name: "Sunan an-Nasai", count: 5683 },
+  { id: "ibnmajah", name: "Sunan Ibn Majah", count: 4342 },
 ] as const;
 
 export type CollectionId = (typeof COLLECTIONS)[number]["id"];
