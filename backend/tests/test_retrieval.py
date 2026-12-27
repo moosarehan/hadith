@@ -18,7 +18,7 @@ from app.llm.nvidia import ModelGoneError, NvidiaHttp, RateLimiter
 from app.retrieval.embeddings import NvidiaEmbedder
 from app.retrieval.filters import SearchFilters, SearchQueries
 from app.retrieval.fusion import diversify, group_near_duplicates, reciprocal_rank_fusion
-from app.retrieval.hybrid import HybridRetriever
+from app.retrieval.hybrid import HybridRetriever, _with_better
 from app.retrieval.index import index_chunks, load_chunks
 from app.retrieval.keyword import keyword_search, match_expression
 from app.retrieval.local_embeddings import LocalEmbedder, split_tokens
@@ -189,6 +189,38 @@ async def test_the_best_hadith_of_every_search_is_kept(store):
     retriever.semantic_lists = lists
     result = await retriever.search(PATIENCE, ALL)
     assert "muslim:6542" in result.hadith_ids and len(result.hadith_ids) == 3
+
+
+async def test_the_question_what_becomes_of_somebody_gets_two_turns(store):
+    retriever, _ = await make_retriever(store)
+    retriever._semantic = lambda *_: asyncio.sleep(0)
+
+    async def found(flat, filters):
+        return [[f"{text[:5]}{n}" for n in range(4)] for text, _ in flat]
+
+    retriever._keyword = found
+    known = (("", "known"),)
+    usual = SearchQueries("q", "", ("", "asked: what is envy?"), known)
+    fate = SearchQueries("q", "", ("", "asked: what happens to him on the Day of Resurrection?"), known)
+    assert (await retriever.other_sides(usual, ALL))[:4] == ["asked0", "known0", "asked1", "known1"]
+    assert (await retriever.other_sides(fate, ALL))[:4] == ["asked0", "asked1", "known0", "asked2"]
+
+
+async def test_the_same_report_from_a_better_source_is_kept(store):
+    """Of two reports with the same words the first one stays, and that may be the one from another book."""
+    retriever, _ = await make_retriever(store, retrieval_top_k=1, retrieval_more=1)
+    first, twin = "abudawud:1", "bukhari:2"
+    retriever._store = SimpleNamespace(
+        comparison_texts=lambda ids: {i: "same words in both of them" if i in (first, twin) else i for i in ids},
+        get_many=lambda ids: [SimpleNamespace(
+            hadith_id=i, authenticity="sahih_by_collection" if i == twin else "hasan"
+        ) for i in ids],
+    )  # fmt: skip
+    assert retriever._better_sources([first, "bukhari:3", twin]) == {first: twin}
+    assert retriever._better_sources([twin, first]) == {first: twin}
+    assert retriever._better_sources([first, "bukhari:3"]) == {}
+    assert _with_better([first, "bukhari:3"], {first: twin}) == [first, twin, "bukhari:3"]
+    assert _with_better([first, twin], {first: twin}) == [first, twin]
 
 
 async def test_the_topic_is_searched_by_itself(store):
