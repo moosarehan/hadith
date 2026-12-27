@@ -43,6 +43,7 @@ class ChatState(TypedDict, total=False):
     rewrite_count: int
     regeneration_count: int
     draft: list[dict[str, Any]]
+    used_ids: list[str]  # hadiths that the writer had something to say about
     verification: dict[str, Any]
     notices: list[str]
     status: str
@@ -80,6 +81,7 @@ def fresh_turn() -> dict[str, Any]:
         "rewrite_count": 0,
         "regeneration_count": 0,
         "draft": [],
+        "used_ids": [],
         "verification": {},
         "notices": [],
         "status": "",
