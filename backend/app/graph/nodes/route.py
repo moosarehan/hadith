@@ -1,0 +1,75 @@
+"""Adaptive routing. Deterministic parsing first, then the LLM; when in doubt, retrieve."""
+
+import asyncio
+import logging
+from typing import Any
+
+from app.corpus.citations import parse_references
+from app.errors import AppError
+from app.graph.intent import asks_for_ruling, names_chapter, wants_explanation, wants_text_only
+from app.graph.state import ChatState, GraphDeps
+from app.language import in_script
+from app.llm.schemas import RouteDecision
+from app.retrieval.words import Vocabulary
+
+logger = logging.getLogger(__name__)
+MORE_QUERIES = 3
+
+
+async def route(state: ChatState, deps: GraphDeps) -> dict:
+    if state["target_ids"]:
+        return {"route": "exact_lookup"}
+    question = state["standalone_question"]
+    parsed = parse_references(question)
+    if parsed.references:
+        if wants_text_only(parsed.remainder):
+            return {"route": "exact_lookup", "explain": False}
+        if wants_explanation(parsed.remainder):
+            return {"route": "exact_lookup", "explain": True}
+    data: dict[str, Any] = {"question": question}
+    words = await asyncio.to_thread(lambda: deps.store.vocabulary)
+    if state["language"] == "roman_ur" and (possible := words.possible_words(question)):
+        data["possible_words"] = possible
+    try:
+        decision = await deps.llm.structured("route", data, RouteDecision)
+    except AppError:
+        logger.warning("router failed; using hadith_topic")
+        decision = RouteDecision(route="hadith_topic")
+    chosen = decision.route
+    if chosen == "exact_lookup" and not parsed.references:
+        chosen = "hadith_topic"
+    if chosen == "hadith_topic" and asks_for_ruling(question):
+        chosen = "fatwa"  # the reply must say that it is not a ruling, whatever the router thinks
+    return {
+        "route": chosen,
+        "explain": decision.explain,
+        "meaning": decision.meaning.strip(),
+        "modern": decision.modern,
+        "queries": [_queries(decision, question, words)],
+        "filters": {
+            "collections": list(decision.collections),
+            # The router likes to name a chapter for every topic. Only the user may ask for one.
+            "chapter": decision.chapter.strip() if names_chapter(question) else "",
+            "authenticity": list(decision.authenticity),
+        },
+    }
+
+
+def _queries(decision: RouteDecision, question: str, words: Vocabulary) -> dict[str, Any]:
+    return {
+        "en": decision.query_en.strip() or decision.meaning.strip() or question,
+        "ur": searchable(decision.query_ur, "ur", words) or question,
+        "ar": searchable(decision.query_ar, "ar", words),
+        "more": [text.strip() for text in decision.other_queries if text.strip()][:MORE_QUERIES],
+        "topic": [
+            searchable(decision.topic_ar, "ar", words),
+            decision.topic_en.strip(),
+            searchable(decision.topic_ur, "ur", words),
+        ],
+    }
+
+
+def searchable(text: str, language: str, words: Vocabulary) -> str:
+    """A query in the spelling and the script of the hadiths."""
+    text = in_script(text, language)
+    return words.corrected(text) if language == "ur" else text
