@@ -64,6 +64,13 @@ def load_choice(settings: Settings) -> ModelChoice:
         choice = ModelChoice(saved["winner"], saved["fallback"], saved.get("methods", {}))
     else:
         choice = ModelChoice(others[0], others[1], problem="model selection has not been run")
-    by_task = {"grade_documents": [settings.llm_grading_model], "verify": settings.llm_checking_model}
+    by_task = {
+        "grade_documents": [settings.llm_grading_model],
+        "verify": settings.llm_checking_model,
+        "own_words": settings.llm_checking_model,  # the writer would only make the same slip again
+        # The writer chooses as well, but NVIDIA then refuses to let it write right after that. The first
+        # checking model refuses nearly every call.
+        "choose_hadiths": settings.llm_checking_model[-1:],
+    }
     named = {task: tuple(filter(None, models)) for task, models in by_task.items()}
     return replace(choice, by_task={task: models for task, models in named.items() if models})
