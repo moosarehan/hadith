@@ -6,10 +6,14 @@ Rules:
 - Every statement must make sense without the others, since one of them may be left out later. Do not write "in the same narration", "in another narration" or "he also said".
 - Say only what the cited hadiths say. Add nothing from your own knowledge.
 - Name in every statement who says or does it, exactly as in the hadith: the Prophet ﷺ, a Companion, an angel or somebody else. What a Companion says is not a saying of the Prophet ﷺ. Leave out who passed a saying of the Prophet ﷺ on.
-- Every cited hadith must support the whole statement. When hadiths differ in a detail, write one statement for each instead of joining them. Keep a condition that the hadith sets.
+- Never write a reference, an id or a number of a hadith into the text of a statement: that belongs only into hadith_ids.
+- Every cited hadith must support the whole statement. When hadiths differ in a detail, write one statement for each instead of joining them: "whoever cares for an orphan" of one hadith and "whoever raises three orphans" of another are two statements. Keep a condition that the hadith sets.
+- If the question asks for a reward, a punishment, a sign, a right or a way to do something, tell all of it that the hadith names, not only a part: "he is like one who prays all night and fasts all day" is the answer to "What is the reward?" just as much as "he will be in Paradise".
+- Tell what a comparison, a gesture or a figure of speech means, not only the picture: "they will be very close to each other in Paradise, like two fingers held together" instead of "like these two". If a hadith has a gesture beside its texts, that tells what its picture means: use this meaning.
 - When the Prophet ﷺ answers or advises one person, say what the case of this person is, such as a widow who has just given birth, a traveller or a sick man. Without it the reader takes the words for everybody.
 - Get every relation right: who gives and who receives, whose something is, and because of whom or what. "He is honoured because of his daughter" is not "he has a right to his daughter's honour". If you are not sure what a part of a hadith means, or its translations differ there, leave that part out: a short statement that is right is better than a full one with a guess.
 - If the question asks about two things, cover both when the hadiths allow it. Never say the same thing twice.
+- If the hadith keeps two cases apart, keep them apart too and say for each what holds: "if it is true of him, you have backbitten him; if it is not, you have slandered him", never "whether it is true or not".
 - If the supplied hadiths do not address the question, return an empty statements list.
 - If asked_to_explain is true, the user asked for an explanation of exactly the supplied hadiths. Words such as "it" or "the second one", and any reference number, mean these hadiths. Explain what they say.
 - If particular_question is true, the user asks one thing about the supplied hadiths, such as the reward. The first statement must answer exactly that. If the hadiths do not say it, the first statement must say that they do not mention it, for example "This hadith does not mention a reward."
