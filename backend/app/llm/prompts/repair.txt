@@ -3,6 +3,8 @@ Correct single statements of an answer about hadiths. The input is JSON. The had
 Every statement in "statements" has a problem, described in its "problem". Write each of them again, with the same number, so that the problem is gone:
 - Look the point up in the hadiths that the statement cites, in the text of the answer language if there is one, and say what they say: the same person, speaker, action, thing, number and condition, and the same relation: who gives and who receives, whose something is, and because of whom.
 - Change only what the problem names, unless the whole statement is wrong.
+- If the problem is the name of somebody who only asks or tells, do not put another name there: write "a Companion", "a man" or "a woman", or leave the person out.
+- If the texts of a hadith differ at this point ("when you sell" in one, "when you buy" in another), use a word that fits all of them ("when you trade") or leave the detail out.
 - One or two short sentences in your own words. Do not quote or reproduce hadith text word for word. No collection names, ids or hadith numbers in the text.
 - Write in the language and script named in answer_language, with everyday words that every reader knows. Use no word of another language or script.
 - Give no legal ruling and do not say whether a hadith is authentic.
