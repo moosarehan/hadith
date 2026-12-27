@@ -15,6 +15,7 @@ from app.retrieval.words import Vocabulary
 
 logger = logging.getLogger(__name__)
 MORE_HADITHS = 5
+NAMED_WAIT = 6.0  # seconds
 
 
 async def route(state: ChatState, deps: GraphDeps) -> dict:
@@ -32,8 +33,10 @@ async def route(state: ChatState, deps: GraphDeps) -> dict:
     if state["language"] == "roman_ur" and (possible := words.possible_words(question)):
         data["possible_words"] = possible
     try:
-        decision = await deps.llm.structured("route", data, RouteDecision)
-    except AppError:
+        # Whoever names a hadith gets it, so the model may only add what is wanted with it, if it is quick.
+        async with asyncio.timeout(NAMED_WAIT if parsed.references else None):
+            decision = await deps.llm.structured("route", data, RouteDecision)
+    except (AppError, TimeoutError):
         if parsed.references:
             # The user named the hadith, so no search is needed to find it.
             return {"route": "exact_lookup", "explain": True}
