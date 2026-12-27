@@ -1,0 +1,31 @@
+# Secrets and local settings
+.env
+.env.*
+!.env.example
+
+# Backend: Python environment, caches, databases and downloaded data
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.sqlite*
+backend/data/*
+!backend/data/ATTRIBUTION.md
+
+# Frontend: packages, builds and test results
+node_modules/
+.next/
+out/
+*.tsbuildinfo
+next-env.d.ts
+test-results/
+playwright-report/
+coverage/
+
+# Editors, tools and operating system
+.vscode/
+.idea/
+.claude/
+.DS_Store
+Thumbs.db
+*.log
