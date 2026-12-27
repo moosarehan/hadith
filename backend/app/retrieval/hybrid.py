@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass
 from itertools import zip_longest
@@ -44,14 +45,24 @@ class HybridRetriever:
         self._reranker = reranker
         self._settings = settings
 
+    async def warm(self) -> None:
+        """Use everything that a search needs once."""
+        await asyncio.gather(
+            asyncio.to_thread(self._store.warm_up), asyncio.to_thread(self._index.warm_up)
+        )
+        if self._index.available and self._settings.embedding_provider == "local":
+            await self._embedder.embed_queries(["warm up"])
+
     async def search(self, queries: SearchQueries, filters: SearchFilters) -> RetrievalResult:
         if not filters.collections:
             return RetrievalResult([], True)
+        started = time.perf_counter()
         keyword, semantic, other = await asyncio.gather(
             self.keyword_lists(queries, filters),
             self.semantic_lists(queries, filters),
             self.other_sides(queries, filters),
         )
+        found = time.perf_counter()
         lists = keyword + (semantic or [])
         fused = [i for i, _ in reciprocal_rank_fusion(lists, self._settings.rrf_k)]
         # Fusion prefers what many lists have. A hadith that is the very best in one language would
@@ -63,6 +74,8 @@ class HybridRetriever:
         # The main search keeps its places, so the extra searches can only add to it.
         extra = await self._varied(ordered + [i for i in other if i not in ordered])
         added = [i for i in extra if i not in ordered][: self._settings.retrieval_more]
+        ended = time.perf_counter()
+        logger.info("search found=%.2fs ordered=%.2fs", found - started, ended - found)
         return RetrievalResult(ordered + added, semantic is not None, tuple(added))
 
     async def _varied(self, ranked: list[str]) -> list[str]:
