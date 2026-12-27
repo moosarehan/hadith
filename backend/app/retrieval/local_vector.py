@@ -104,6 +104,11 @@ class LocalVectorIndex:
             client.close()
         return cls({lang: _Table(found) for lang, found in rows.items() if found.vectors})
 
+    def warm_up(self) -> None:
+        """Read every vector, which brings them back from the page file in order."""
+        for table in self._tables.values():
+            table.matrix.max()
+
     async def count(self, collections: Sequence[str]) -> int:
         return sum(
             int(np.isin(table.collections, collections).sum()) for table in self._tables.values()
