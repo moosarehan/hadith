@@ -30,7 +30,8 @@ def make(store):
 @pytest.fixture
 async def two_questions(make):
     """The screen shows the hadiths in the order in which the statements cite them, then the others."""
-    answers = [cites("bukhari:7", "bukhari:2"), cites("muslim:6543"), None]
+    charity = cites("muslim:6543", "muslim:6541", "muslim:6542")
+    answers = [cites("bukhari:7", "bukhari:2", "bukhari:3"), charity, None]
 
     def write(data):
         return answers.pop(0) if answers[0] else FakeLlm.generate(h.llm, data)
@@ -199,7 +200,7 @@ async def test_a_whole_answer_in_another_language_is_still_that_answer(two_quest
     assert shown(reply) == CHARITY and len(h.retriever.calls) == 2
     given = h.llm.given("translate")[-1]
     assert given["question"] == "What did the Prophet say about charity?"
-    assert [s["hadith_ids"] for s in given["translate"]] == [["muslim:6543"]]
+    assert [s["hadith_ids"] for s in given["translate"]] == [["muslim:6543"], ["muslim:6541"], ["muslim:6542"]]
     assert shown(await h.ask("doosri hadith samjhao")) == ["muslim:6541"]
     reply = await h.ask("pehle sawal ka jawab English mein do")
     assert set(shown(reply)) == {"bukhari:2", "bukhari:3", "bukhari:7"} and len(reply.more_hadiths) == 2
