@@ -3,7 +3,7 @@ export const LOCALES = ["en", "ur"] as const;
 export type Locale = (typeof LOCALES)[number];
 export type Theme = "light" | "night";
 export type MotionChoice = "full" | "reduced";
-/** The language hadith texts are read in. It is separate from the language of the interface. */
+/** The language hadith texts are read in. It follows the interface until a reader chooses another one. */
 export type HadithLanguage = "ar" | "en" | "ur";
 
 export const PREFERENCE_COOKIES = {
