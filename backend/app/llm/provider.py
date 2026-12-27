@@ -47,7 +47,7 @@ QUICK_TIMEOUT = 45.0  # for a task that would reason but may not
 # tasks are there by then, so the second request is rare.
 SECOND_REQUEST_AFTER = {
     "contextualize": 6.0, "route": 6.0, "general_answer": 6.0, "rewrite_query": 6.0,
-    "grade_documents": 6.0, "generate": 8.0, "explain": 8.0, "translate": 8.0, "repair": 8.0,
+    "grade_documents": 6.0, "choose_hadiths": 3.0, "own_words": 4.0, "generate": 8.0, "explain": 8.0, "translate": 8.0, "repair": 8.0,
 }  # fmt: skip
 LONGEST_WAIT = 12.0
 # Sometimes a model answers neither of the two. For everything but the text itself the next model is then asked
@@ -73,6 +73,8 @@ TASKS = {
     "general_answer": Task(False, 30, 1500),
     "rewrite_query": Task(False, 20, 800),
     "grade_documents": Task(True, 120, 8000),
+    "choose_hadiths": Task(False, 15, 200),
+    "own_words": Task(False, 15, 400),
     "generate": Task(True, 120, 8000),
     "explain": Task(True, 120, 8000),
     "translate": Task(True, 120, 8000),
@@ -92,7 +94,7 @@ def thinking_options(model: str, enabled: bool, budget: int = 0) -> dict:
 
 
 def _patience(task: str, model: str, usable: Sequence[str]) -> float:
-    if task == "verify" and model == usable[0]:
+    if task in ("verify", "own_words") and model == usable[0]:
         # A checking model answered within 6 seconds of a refusal only once in 15 waves, and the next one
         # is nearly as good, so nobody waits for it.
         return 0.0
@@ -229,6 +231,7 @@ class LlmClient:
             try:
                 done = await self.complete(model, task, data, schema, patience)
                 self._refused.pop(model, None)
+                self._resting_until.pop(model, None)  # it may have refused a moment ago, but not any more
                 return done.value  # type: ignore[return-value]
             except StructuredOutputError as exc:
                 failure = exc  # the model is fine otherwise, so it need not rest
