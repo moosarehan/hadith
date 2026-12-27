@@ -9,7 +9,7 @@ from pydantic import BaseModel
 
 from app.db.hadith_store import HadithStore
 from app.errors import AppError
-from app.graph.evidence import for_prompt, numbered
+from app.graph.evidence import ANSWERS, for_prompt, numbered
 from app.language import LANGUAGE_NAMES, detect_language, written_language
 from app.llm.provider import LlmClient, StructuredOutputError
 from app.llm.schemas import DocumentGrades, Draft, RouteDecision
@@ -86,8 +86,8 @@ class CandidateRun:
         result = await self._ask("grade_documents", data, DocumentGrades)
         given = {g.hadith: g.grade for g in result.grades} if isinstance(result, DocumentGrades) else {}
         for number, hadith in enumerate(hadiths, start=1):
-            expected = "relevant" if hadith.hadith_id in case["relevant"] else "irrelevant"
-            self.tally.passed["grading"].append(given.get(number) == expected)
+            expected = ANSWERS if hadith.hadith_id in case["relevant"] else ("irrelevant",)
+            self.tally.passed["grading"].append(given.get(number) in expected)
 
     async def _answer(self, case: dict) -> None:
         supplied = (case["relevant"] if case["answerable"] else []) + case["unrelated"]
