@@ -4231,6 +4231,7 @@
 مستحبات = mustahabbaat
 مستحق = mustahiq
 مستحقین = mustahiqeen
+مسترد = mustarad
 مستقبل = mustaqbil
 مستقل = mustaqil
 مسجد = masjid
@@ -4712,6 +4713,7 @@
 نوح = Nooh
 نوحہ = nauha
 نوحے = nauhe
+نوبت = naubat
 نور = noor
 نوکر = naukar
 نوکروں = naukaron
