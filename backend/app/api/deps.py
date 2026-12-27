@@ -39,6 +39,8 @@ class Services:
     readiness: Callable[[], Awaitable[dict]]
     auth_limiter: SlidingWindowLimiter
     chat_limiter: SlidingWindowLimiter
+    # Called when a user is there and may ask something soon.
+    wake: Callable[[], None] = lambda: None
 
 
 def get_services(request: Request) -> Services:
