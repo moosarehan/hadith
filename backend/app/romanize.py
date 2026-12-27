@@ -57,6 +57,8 @@ _READINGS = tuple(
         ("منی", "Mina", "", r"(?:میں\b|پہنچ|کے (?:دن|مقام|میدان)|کی طرف|گئے|آئے)"),
         ("سو", "so", "", r"(?:جا|گی|گئ|رہ|کر)"),
         ("سن", "san", "", r"\d"),
+        ("کشتی", "kushti", "", r"(?:لڑ|جیت|ہار|میں (?:گرا|پچھاڑ|ہرا|جیت|غالب|مات)|کے مقابل)"),
+        ("کشتی", "kushti", r"\b(?:پہلوان|پہلوانی|لوگوں کو|دوسروں کو|دوسرے کو)", ""),
         ("دور", "daur", r"\b(?:کے|اس|ہر|آخری|پہلے)", r"میں\b"),
         ("بلا", "bula", "", r"(?:کر|لی|لو|لا|رہ|بھیج|دو|دے)"),
         ("بلا", "bala", r"\b(?:ہر|کوئی|کسی|یہ|کی)", ""),
@@ -115,6 +117,8 @@ def _listed(word: str) -> str:
     """From the list, if need be with one or two other endings (بچاتیں: بچاتا, بچا)."""
     listed = listed_words()
     once = partial(_inflected, stems=lambda stem: listed.get(stem, ""))
+    if word.endswith("ۃ") and word not in listed:  # صحابۃ is the Arabic spelling of صحابہ
+        word = f"{word[:-1]}ہ"
     return listed.get(word) or once(word) or _inflected(word, stems=once)
 
 
