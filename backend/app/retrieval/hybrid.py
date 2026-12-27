@@ -1,0 +1,145 @@
+"""Hybrid search: keyword + semantic, fused with RRF, then reranked."""
+
+import asyncio
+import logging
+from collections.abc import Sequence
+from dataclasses import dataclass
+from itertools import zip_longest
+
+from qdrant_client.common.client_exceptions import QdrantException
+from qdrant_client.http.exceptions import ApiException
+
+from app.config import Settings
+from app.db.hadith_store import HadithStore
+from app.errors import AppError
+from app.retrieval.embeddings import Embedder
+from app.retrieval.filters import LANGS, SearchFilters, SearchQueries
+from app.retrieval.fusion import diversify, group_near_duplicates, reciprocal_rank_fusion
+from app.retrieval.keyword import keyword_search
+from app.retrieval.reranker import MAX_PASSAGES, Reranker
+from app.retrieval.vector import VectorSearch
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class RetrievalResult:
+    hadith_ids: list[str]
+    semantic_available: bool
+    other_ids: tuple[str, ...] = ()  # those of hadith_ids that only the extra searches found
+
+
+class HybridRetriever:
+    def __init__(
+        self,
+        store: HadithStore,
+        embedder: Embedder,
+        index: VectorSearch,
+        reranker: Reranker,
+        settings: Settings,
+    ) -> None:
+        self._store = store
+        self._embedder = embedder
+        self._index = index
+        self._reranker = reranker
+        self._settings = settings
+
+    async def search(self, queries: SearchQueries, filters: SearchFilters) -> RetrievalResult:
+        if not filters.collections:
+            return RetrievalResult([], True)
+        keyword, semantic, other = await asyncio.gather(
+            self.keyword_lists(queries, filters),
+            self.semantic_lists(queries, filters),
+            self.other_sides(queries, filters),
+        )
+        lists = keyword + (semantic or [])
+        fused = [i for i, _ in reciprocal_rank_fusion(lists, self._settings.rrf_k)]
+        # Fusion prefers what many lists have. A hadith that is the very best in one language would
+        # often drop out, so the first of every list keeps its place.
+        first = [ranked[0] for ranked in lists if ranked]
+        candidates = list(dict.fromkeys(first + fused))[: self._settings.rerank_candidates]
+        ranked = await self.rerank(queries.en, candidates)
+        ordered = (await self._varied(ranked))[: self._settings.retrieval_top_k]
+        # The main search keeps its places, so the extra searches can only add to it.
+        extra = await self._varied(ordered + [i for i in other if i not in ordered])
+        added = [i for i in extra if i not in ordered][: self._settings.retrieval_more]
+        return RetrievalResult(ordered + added, semantic is not None, tuple(added))
+
+    async def _varied(self, ranked: list[str]) -> list[str]:
+        texts = await asyncio.to_thread(self._store.comparison_texts, ranked)
+        return diversify(ranked, group_near_duplicates(texts, self._settings.near_duplicate_threshold))
+
+    async def other_sides(self, queries: SearchQueries, filters: SearchFilters) -> list[str]:
+        """The best hadith of every extra search, then every second best, and so on.
+
+        The bare topic in all languages counts as one search, every other query as one more.
+        """
+        searches = [topic] if (topic := queries.topics()) else []
+        searches += [[(text, "en")] for text in queries.more]
+        if not searches:
+            return []
+        flat = [pair for search in searches for pair in search]
+        keyword, semantic = await asyncio.gather(
+            self._keyword(flat, filters), self._semantic(flat, filters)
+        )
+        rankings = []
+        for search in searches:
+            lists = [keyword.pop(0) for _ in search]
+            lists += [semantic.pop(0) for _ in search] if semantic else []
+            fused = reciprocal_rank_fusion(lists, self._settings.rrf_k)
+            rankings.append([i for i, _ in fused[: self._settings.retrieval_more]])
+        turns = zip_longest(*rankings)
+        return list(dict.fromkeys(i for turn in turns for i in turn if i is not None))
+
+    async def keyword_lists(
+        self, queries: SearchQueries, filters: SearchFilters
+    ) -> list[list[str]]:
+        texts = [(text, lang) for lang in LANGS if (text := queries.for_keywords(lang))]
+        return await self._keyword(texts, filters)
+
+    async def semantic_lists(
+        self, queries: SearchQueries, filters: SearchFilters
+    ) -> list[list[str]] | None:
+        """One search per language. None when unavailable."""
+        return await self._semantic([(queries.for_vectors(x), x) for x in LANGS], filters)
+
+    async def _keyword(
+        self, searches: Sequence[tuple[str, str]], filters: SearchFilters
+    ) -> list[list[str]]:
+        limit = self._settings.candidates_per_list
+        jobs = [
+            asyncio.to_thread(keyword_search, self._store, text, lang, filters, limit)
+            for text, lang in searches
+        ]
+        return list(await asyncio.gather(*jobs))
+
+    async def _semantic(
+        self, searches: Sequence[tuple[str, str]], filters: SearchFilters
+    ) -> list[list[str]] | None:
+        """One embedding request, then one Qdrant search for each (text, language)."""
+        if not self._index.available:
+            return None  # nothing to compare with, so do not spend an embedding call
+        try:
+            vectors = await self._embedder.embed_queries([text for text, _ in searches])
+            limit = self._settings.candidates_per_list
+            jobs = [
+                self._index.search(vector, lang, filters, limit)
+                for (_, lang), vector in zip(searches, vectors, strict=True)
+            ]
+            return list(await asyncio.gather(*jobs))
+        except (AppError, QdrantException, ApiException, OSError) as exc:
+            logger.warning("semantic search unavailable: %s", type(exc).__name__)
+            return None
+
+    async def rerank(self, query: str, hadith_ids: list[str]) -> list[str]:
+        """Score each hadith by its best chunk. Without scores, keep the given order."""
+        if not hadith_ids:
+            return []
+        chunks = (await asyncio.to_thread(self._store.search_chunks, hadith_ids))[:MAX_PASSAGES]
+        scores = await self._reranker.score(query, [text for _, text in chunks])
+        if scores is None:
+            return hadith_ids
+        best: dict[str, float] = {}
+        for (hadith_id, _), score in zip(chunks, scores, strict=True):
+            best[hadith_id] = max(score, best.get(hadith_id, float("-inf")))
+        return sorted(hadith_ids, key=lambda i: -best.get(i, float("-inf")))
