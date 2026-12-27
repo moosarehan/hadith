@@ -110,6 +110,16 @@ async def test_a_model_that_only_refused_is_asked_again_before_giving_up():
     assert [call[0] for call in transport.calls] == ["main"] * 3 + ["backup"] * 3 + ["main"]
 
 
+async def test_a_model_that_answers_in_the_end_need_not_rest():
+    """Otherwise the next text would go to the backup alone, and that one may refuse for a minute."""
+    clock = FakeClock()
+    transport = ScriptedTransport(*[ProviderFailure(429)] * 7, GOOD, GOOD)
+    llm = LlmClient(transport, RateLimiter(1000, clock, clock.sleep), ModelChoice("main", "backup"))
+    await ask(llm)
+    await ask(llm)
+    assert [call[0] for call in transport.calls] == ["main"] * 3 + ["backup"] * 4 + ["main"] * 2
+
+
 async def test_a_model_that_refuses_again_rests_longer_each_time(monkeypatch):
     now = [1000.0]
     monkeypatch.setattr(provider, "time", SimpleNamespace(monotonic=lambda: now[0], perf_counter=time.perf_counter))
@@ -360,7 +370,8 @@ def test_load_choice(tmp_path):
     path.write_text(json.dumps({"winner": "w", "fallback": "f", "methods": {"w": "tool"}}), encoding="utf-8")
     assert load_choice(auto) == ModelChoice("w", "f", {"w": "tool"})
     explicit = Settings(_env_file=None, model_selection_path=path, llm_model="mine", **no_others | {"llm_checking_model": "strict, second"})
-    assert load_choice(explicit).primary == "mine" and load_choice(explicit).by_task == {"verify": ("strict", "second")}
+    assert load_choice(explicit).primary == "mine" and load_choice(explicit).by_task["verify"] == ("strict", "second")
+    assert load_choice(explicit).by_task["choose_hadiths"] == ("second",)
 
 
 @pytest.mark.parametrize(
