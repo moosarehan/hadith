@@ -4,22 +4,16 @@ import { useTranslations } from "next-intl";
 import { useState, type FormEvent } from "react";
 
 import { useDelete, useRename } from "@/components/chat/useConversationActions";
-import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogTitle } from "@/components/ui/alert-dialog";
-import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogFooter, DialogTitle } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { Panel } from "@/components/layout/Panel";
 import { errorText } from "@/lib/api/errors";
 import type { Conversation } from "@/lib/api/types";
 
 interface DialogProps {
   conversation: Conversation;
   onClose: () => void;
-  /** Puts the focus back where the dialog was opened from. */
-  returnFocus: () => void;
 }
 
-export function RenameDialog({ conversation, onClose, returnFocus }: DialogProps) {
+export function RenameDialog({ conversation, onClose }: DialogProps) {
   const t = useTranslations();
   const rename = useRename();
   const [title, setTitle] = useState(conversation.title);
@@ -34,22 +28,16 @@ export function RenameDialog({ conversation, onClose, returnFocus }: DialogProps
 
   const problem = empty ? t("chat.renameEmpty") : rename.error ? t(`errors.${errorText(rename.error)}`, { seconds: 0 }) : null;
   return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent
-        closeLabel={t("common.close")}
-        aria-describedby={undefined}
-        onCloseAutoFocus={(event) => {
-          event.preventDefault();
-          returnFocus();
-        }}
-      >
-        <DialogTitle>{t("chat.renameTitle")}</DialogTitle>
-        <form onSubmit={submit} noValidate className="grid gap-2">
-          <Label htmlFor="conversation-name">{t("chat.renameLabel")}</Label>
-          <Input
+    <Panel className="ruled small-window" labelledBy="rename-title" onClose={onClose}>
+      <h2 id="rename-title">{t("chat.renameTitle")}</h2>
+      <form onSubmit={submit} noValidate>
+        <label htmlFor="conversation-name">{t("chat.renameLabel")}</label>
+        <div className={problem ? "write bad" : "write"}>
+          <input
             id="conversation-name"
             dir="auto"
             maxLength={200}
+            autoFocus
             value={title}
             aria-invalid={empty || undefined}
             aria-describedby={problem ? "rename-problem" : undefined}
@@ -59,59 +47,54 @@ export function RenameDialog({ conversation, onClose, returnFocus }: DialogProps
               setEmpty(false);
             }}
           />
-          <p id="rename-problem" role="alert" className="text-danger empty:hidden">
-            {problem}
-          </p>
-          <DialogFooter>
-            <Button variant="outline" onClick={onClose}>
-              {t("common.cancel")}
-            </Button>
-            <Button type="submit" disabled={rename.isPending}>
-              {t("common.save")}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+        </div>
+        <p id="rename-problem" role="alert" className="err" hidden={problem === null}>
+          {problem}
+        </p>
+        <div className="choices">
+          <button type="submit" className="go" disabled={rename.isPending}>
+            {t("common.save")}
+          </button>
+          <button type="button" className="go second" onClick={onClose}>
+            {t("common.cancel")}
+          </button>
+        </div>
+      </form>
+    </Panel>
   );
 }
 
-export function DeleteDialog({ conversation, onClose, returnFocus, onDeleted }: DialogProps & { onDeleted: () => void }) {
+export function DeleteDialog({ conversation, onClose, onDeleted }: DialogProps & { onDeleted: () => void }) {
   const t = useTranslations();
   const remove = useDelete();
   return (
-    <AlertDialog open onOpenChange={(open) => !open && onClose()}>
-      <AlertDialogContent
-        onCloseAutoFocus={(event) => {
-          event.preventDefault();
-          returnFocus();
-        }}
-      >
-        <AlertDialogTitle>{t("chat.deleteTitle")}</AlertDialogTitle>
-        <AlertDialogDescription dir="auto">{t("chat.deleteBody", { title: conversation.title })}</AlertDialogDescription>
-        <p role="alert" className="text-danger empty:hidden">
-          {remove.error ? t(`errors.${errorText(remove.error)}`, { seconds: 0 }) : null}
-        </p>
-        <DialogFooter>
-          <AlertDialogCancel asChild>
-            <Button variant="outline">{t("common.cancel")}</Button>
-          </AlertDialogCancel>
-          <Button
-            variant="danger"
-            disabled={remove.isPending}
-            onClick={() =>
-              remove.mutate(conversation.id, {
-                onSuccess: () => {
-                  onDeleted();
-                  onClose();
-                },
-              })
-            }
-          >
-            {t("chat.delete")}
-          </Button>
-        </DialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
+    <Panel role="alertdialog" className="ruled small-window" labelledBy="delete-title" onClose={onClose}>
+      <h2 id="delete-title">{t("chat.deleteTitle")}</h2>
+      {/* The two marks keep a title in another script from turning the sentence around. */}
+      <p>{t("chat.deleteBody", { title: `\u2068${conversation.title}\u2069` })}</p>
+      <p role="alert" className="err" hidden={!remove.error}>
+        {remove.error ? t(`errors.${errorText(remove.error)}`, { seconds: 0 }) : null}
+      </p>
+      <div className="choices">
+        <button type="button" className="go second" autoFocus onClick={onClose}>
+          {t("common.cancel")}
+        </button>
+        <button
+          type="button"
+          className="go danger"
+          disabled={remove.isPending}
+          onClick={() =>
+            remove.mutate(conversation.id, {
+              onSuccess: () => {
+                onClose();
+                onDeleted();
+              },
+            })
+          }
+        >
+          {t("chat.delete")}
+        </button>
+      </div>
+    </Panel>
   );
 }
