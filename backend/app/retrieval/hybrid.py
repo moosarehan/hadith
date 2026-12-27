@@ -14,7 +14,7 @@ from app.config import Settings
 from app.db.hadith_store import HadithStore
 from app.errors import AppError
 from app.retrieval.embeddings import Embedder
-from app.retrieval.filters import LANGS, SearchFilters, SearchQueries
+from app.retrieval.filters import SearchFilters, SearchQueries
 from app.retrieval.fusion import diversify, group_near_duplicates, reciprocal_rank_fusion
 from app.retrieval.keyword import keyword_search
 from app.retrieval.reranker import MAX_PASSAGES, Reranker
@@ -83,12 +83,8 @@ class HybridRetriever:
         return diversify(ranked, group_near_duplicates(texts, self._settings.near_duplicate_threshold))
 
     async def other_sides(self, queries: SearchQueries, filters: SearchFilters) -> list[str]:
-        """The best hadith of every extra search, then every second best, and so on.
-
-        The bare topic in all languages counts as one search, every other query as one more.
-        """
-        searches = [topic] if (topic := queries.topics()) else []
-        searches += [[(text, "en")] for text in queries.more]
+        """The best hadith of every extra search, then every second best, and so on."""
+        searches = queries.sides()
         if not searches:
             return []
         flat = [pair for search in searches for pair in search]
@@ -107,14 +103,13 @@ class HybridRetriever:
     async def keyword_lists(
         self, queries: SearchQueries, filters: SearchFilters
     ) -> list[list[str]]:
-        texts = [(text, lang) for lang in LANGS if (text := queries.for_keywords(lang))]
-        return await self._keyword(texts, filters)
+        return await self._keyword(queries.question(), filters)
 
     async def semantic_lists(
         self, queries: SearchQueries, filters: SearchFilters
     ) -> list[list[str]] | None:
-        """One search per language. None when unavailable."""
-        return await self._semantic([(queries.for_vectors(x), x) for x in LANGS], filters)
+        """None when semantic search is unavailable."""
+        return await self._semantic(queries.question(), filters)
 
     async def _keyword(
         self, searches: Sequence[tuple[str, str]], filters: SearchFilters
@@ -124,7 +119,7 @@ class HybridRetriever:
             asyncio.to_thread(keyword_search, self._store, text, lang, filters, limit)
             for text, lang in searches
         ]
-        return list(await asyncio.gather(*jobs))
+        return self._own_content(await asyncio.gather(*jobs))
 
     async def _semantic(
         self, searches: Sequence[tuple[str, str]], filters: SearchFilters
@@ -139,10 +134,15 @@ class HybridRetriever:
                 self._index.search(vector, lang, filters, limit)
                 for (_, lang), vector in zip(searches, vectors, strict=True)
             ]
-            return list(await asyncio.gather(*jobs))
+            return self._own_content(await asyncio.gather(*jobs))
         except (AppError, QdrantException, ApiException, OSError) as exc:
             logger.warning("semantic search unavailable: %s", type(exc).__name__)
             return None
+
+    def _own_content(self, rankings: Sequence[Sequence[str]]) -> list[list[str]]:
+        """Without the hadiths that only say that another one was also narrated differently."""
+        pointers = self._store.pointers
+        return [[i for i in ranked if i not in pointers] for ranked in rankings]
 
     async def rerank(self, query: str, hadith_ids: list[str]) -> list[str]:
         """Score each hadith by its best chunk. Without scores, keep the given order."""
