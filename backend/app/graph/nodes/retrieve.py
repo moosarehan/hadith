@@ -31,8 +31,8 @@ async def retrieve(state: ChatState, deps: GraphDeps) -> dict:
     queries = SearchQueries(
         latest["en"],
         latest["ur"],
-        latest["ar"] or None,
-        tuple(latest.get("more", ())),
+        tuple(latest["asked"]),
+        tuple((known["ar"], known["en"]) for known in latest.get("more", ())),
         tuple(latest.get("topic", ())),
     )
     result = await deps.retriever.search(queries, filters)
