@@ -4,7 +4,7 @@ import typescript from "eslint-config-next/typescript";
 const config = [
   ...coreWebVitals,
   ...typescript,
-  { ignores: [".next/**", "src/lib/api/generated/**", "playwright-report/**", "test-results/**", "next-env.d.ts"] },
+  { ignores: [".next/**", ".next-compare/**", "design/**", "src/lib/api/generated/**", "playwright-report/**", "test-results/**", "next-env.d.ts"] },
   {
     rules: {
       "react/no-danger": "error",
@@ -19,7 +19,7 @@ const config = [
   },
   {
     // Playwright calls its own function `use`, and the test against the real backend reports times.
-    files: ["tests/e2e/**"],
+    files: ["tests/e2e/**", "tests/compare/**"],
     rules: { "react-hooks/rules-of-hooks": "off", "no-console": "off" },
   },
 ];
