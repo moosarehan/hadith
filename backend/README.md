@@ -54,8 +54,8 @@ uv run uvicorn app.main:create_app --factory --port 8000
 
 NVIDIA's free tier takes only a few calls a minute for each model, and it counts refused calls too. So several
 models share the work (`eval/models.md`): `LLM_MODEL` understands the question and writes, `LLM_GRADING_MODEL`
-decides which hadiths are about it, `LLM_CHECKING_MODEL` compares every sentence with its hadiths. It takes several
-names in order of trust, and the later ones also help out with everything but the text itself.
+decides which hadiths are about it, `LLM_CHECKING_MODEL` compares every sentence with its hadiths. This one takes
+several names in order of trust, and the later ones also help out with everything but the text itself.
 
 - A refused request (429) stops the calls to that model for 2 to 16 seconds, doubling each time. After 6
   seconds, or 14 for the text itself, the next model takes over. A check goes to the next model at once: in 15
@@ -92,6 +92,22 @@ A message that asks something else, such as "what is the reward in the second ha
 which gets the same numbered list. The hadith and its translations always come from the database, letter for
 letter. Only the explanation is written by a model, and it is checked like every answer.
 
+### From a question to its hadiths
+
+1. `LLM_MODEL` puts the question into search words, into a whole sentence as a Companion would have asked it (in
+   Arabic, English and Urdu), and names five known hadiths with a few of their Arabic words. All of that only
+   searches: "What is the right of the wife over her husband?" finds what "rights wife husband duties" does not,
+   and the Arabic words of a hadith are the same in every book while its translations differ.
+2. Hadiths that only say "the tradition above was also transmitted through another chain" are never found for a
+   topic (`app/corpus/pointers.py`). Asked for by number, they are shown with a notice and explained together with
+   the hadith they point at.
+3. `LLM_GRADING_MODEL` grades up to 46 hadiths in four requests: direct, relevant, partial, irrelevant.
+4. The last `LLM_CHECKING_MODEL` reads the direct ones side by side and chooses up to six: the most direct first,
+   no report twice, nothing about another situation. The merely relevant ones are used only if fewer than three
+   are direct. If this step fails or takes over 12 seconds, the grades decide. All others stand behind "show more".
+5. The writer reads the chosen ones once more. A hadith that none of its sentences needed goes behind "show more"
+   as well, so what stands beside the answer is what the answer is about.
+
 ### Vector storage
 
 - `QDRANT_PATH=data/qdrant` keeps the vectors in a local file. The server loads them into memory at
@@ -106,8 +122,9 @@ Without vectors or embeddings the app still runs on keyword search and says so i
 ### Words
 
 `ingest.py` also counts every Urdu word of the hadiths, finds its English meaning from the parallel texts,
-and marks English translations that the source cuts off inside a word. For a database that was built before
-this existed, `uv run python scripts/ingest.py --word-list` adds only these tables.
+marks English translations that the source cuts off inside a word, and marks the hadiths that only point at
+another one. For a database that was built before this existed, `uv run python scripts/ingest.py --word-list`
+adds only these tables.
 
 ## Test and evaluate
 
@@ -140,7 +157,9 @@ With a server running, `scripts/smoke_server.py` exercises it over HTTP.
   once, on its own. If it still fails it is left out, with a notice. For questions about a ruling the
   whole draft is withheld. A true sentence that does not help to answer the question is left out too.
 - A sentence with a letter of another script is not shown, in any language, unless the word stands in
-  the question.
+  the question. If only one to three words slipped in, code puts Hindi letters into Urdu ones, a second model
+  gives the right word for the rest, and the sentence is then checked like every other.
+- An explanation has at most six parts, however long the hadith is, so checking it takes few requests.
 - Roman Urdu has no fixed spelling, so the question is put into one plain sentence once, and every
   later step uses that. The answer is written and checked in Urdu script. Code puts it into Latin letters
   last, from a word list (`app/roman_words.txt`), so no model can slip there.
