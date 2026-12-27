@@ -15,6 +15,7 @@ from app.auth.service import AuthService
 from app.config import Settings
 from app.db.app_db import AppDatabase
 from app.db.hadith_store import HadithStore
+from app.db.warm import KeepWarm
 from app.errors import AppError
 from app.graph.graph import build_graph
 from app.graph.service import ChatService
@@ -169,6 +170,7 @@ async def open_services(settings: Settings) -> AsyncIterator[Services]:
             embedder = make_embedder(settings, http)
             reranker = make_reranker(settings, http)
             retriever = HybridRetriever(store, embedder, index, reranker, settings)
+            warmth = KeepWarm(retriever.warm)
             graph = build_graph(GraphDeps(store, retriever, llm, settings), checkpointer)
             await asyncio.to_thread(store.warm_up)
             # A reranker that is down is found out here, not by the first question.
@@ -178,15 +180,19 @@ async def open_services(settings: Settings) -> AsyncIterator[Services]:
             readiness = await asyncio.to_thread(
                 readiness_check, settings, store, index, llm, problem
             )
-            yield Services(
-                settings=settings,
-                db=db,
-                auth=AuthService(db, settings),
-                store=store,
-                chat=ChatService(graph, store),
-                readiness=readiness,
-                auth_limiter=SlidingWindowLimiter(settings.login_attempts_per_minute),
-                chat_limiter=SlidingWindowLimiter(settings.chat_messages_per_minute),
-            )
+            try:
+                yield Services(
+                    settings=settings,
+                    db=db,
+                    auth=AuthService(db, settings),
+                    store=store,
+                    chat=ChatService(graph, store, warmth.wake),
+                    wake=warmth.wake,
+                    readiness=readiness,
+                    auth_limiter=SlidingWindowLimiter(settings.login_attempts_per_minute),
+                    chat_limiter=SlidingWindowLimiter(settings.chat_messages_per_minute),
+                )
+            finally:
+                warmth.stop()
     finally:
         store.close()
