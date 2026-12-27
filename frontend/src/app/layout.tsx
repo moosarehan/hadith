@@ -4,12 +4,15 @@ import { NextIntlClientProvider } from "next-intl";
 import { getLocale, getTranslations } from "next-intl/server";
 import type { ReactNode } from "react";
 
+import { AppProviders } from "@/components/app/AppProviders";
+import { Stage } from "@/components/book/Stage";
+import { Overlays } from "@/components/layout/Overlays";
 import { Providers } from "@/components/layout/Providers";
+import { hasSession } from "@/lib/auth/session";
 import { directionOf, parseHadithLanguage, parseMotion, parseTheme, PREFERENCE_COOKIES } from "@/lib/preferences";
-import { SceneHost } from "@/scene/SceneHost";
 
 import { fontVariables } from "./fonts";
-import "./globals.css";
+import "./design.css";
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getTranslations("meta");
@@ -21,31 +24,30 @@ export async function generateViewport(): Promise<Viewport> {
   return {
     width: "device-width",
     initialScale: 1,
-    // The page gets smaller when the phone keyboard opens, so the question bar stays above it.
-    interactiveWidget: "resizes-content",
-    themeColor: theme === "night" ? "#0b0f0e" : "#f7f8f7",
+    // The phone keyboard lies over the page, so the open book keeps its size.
+    interactiveWidget: "resizes-visual",
+    themeColor: theme === "night" ? "#2c2926" : "#cdccc8",
   };
 }
 
 export default async function RootLayout({ children }: { children: ReactNode }) {
-  const [locale, store, t] = await Promise.all([getLocale(), cookies(), getTranslations("common")]);
+  const [locale, store, t, signedIn] = await Promise.all([getLocale(), cookies(), getTranslations("common"), hasSession()]);
   const theme = parseTheme(store.get(PREFERENCE_COOKIES.theme)?.value);
   const motion = parseMotion(store.get(PREFERENCE_COOKIES.motion)?.value);
   const textLanguage = parseHadithLanguage(store.get(PREFERENCE_COOKIES.textLanguage)?.value, locale);
-  const dir = directionOf(locale);
   return (
-    <html lang={locale} dir={dir} data-theme={theme} data-motion={motion} className={fontVariables}>
+    <html lang={locale} dir={directionOf(locale)} data-theme={theme} data-motion={motion} className={fontVariables}>
       <body>
-        <a
-          href="#content"
-          className="fixed start-4 top-2 z-[60] -translate-y-24 rounded-control bg-primary px-4 py-2 text-on-primary focus:translate-y-0"
-        >
+        <a href="#content" className="go hop">
           {t("skipToContent")}
         </a>
         <NextIntlClientProvider>
-          <Providers dir={dir} theme={theme} motion={motion} textLanguage={textLanguage}>
-            {children}
-            <SceneHost />
+          <Providers theme={theme} motion={motion} textLanguage={textLanguage}>
+            <AppProviders>
+              {children}
+              <Stage signedIn={signedIn} />
+              <Overlays signedIn={signedIn} />
+            </AppProviders>
           </Providers>
         </NextIntlClientProvider>
       </body>

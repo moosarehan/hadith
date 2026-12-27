@@ -4,7 +4,10 @@ The website for the [Hadith Lens backend](../backend/README.md). People ask a qu
 the complete hadiths behind the answer, each with its citation, its authenticity and the names of
 the scholars who graded it. It is a research assistant, not a mufti.
 
-Next.js 16, React 19, TypeScript, Tailwind CSS 4, React Three Fiber. English and Urdu.
+Next.js 16, React 19, TypeScript, three.js, plain CSS. English and Urdu.
+
+The design is in [design](design/DESIGN.md): a marbled hadith book that opens on a desk. Where the site
+and the prototype differ, the prototype is right.
 
 ## Start it (Windows PowerShell)
 
@@ -65,6 +68,21 @@ answer is also written there to be read:
 pnpm test:real
 ```
 
+### Beside the prototype
+
+These open the prototype and the site at the same size, in four sizes, both themes and both
+languages. They compare the pixels, and the typeface, size, colour and place of every text. The pairs
+of pictures and a table go to `design/comparison`:
+
+```powershell
+$env:NEXT_PUBLIC_TEST_HOOKS = 1; pnpm build; $env:NEXT_PUBLIC_TEST_HOOKS = $null
+pnpm test:compare
+node tests/compare/table.ts
+```
+
+That build has switches that hold the book still. It goes to `.next-compare` and is never the one that
+is served. The whole run takes about an hour; `pnpm test:compare -g "1440x900 day en"` is a part.
+
 ## How it fits together
 
 ```
@@ -75,11 +93,12 @@ browser  ->  Next.js server  /api/...      ->  FastAPI  /api/v1/...
 | Folder | What is in it |
 | --- | --- |
 | `src/app` | Pages, and the server layer in `src/app/api` |
-| `src/components` | `ui` base, `imported` from libraries, `chat`, `hadith`, `collections`, `auth`, `landing`, `layout` |
-| `src/scene` | The 3D tile mosaic and working star, and the drawn versions in `fallback` |
+| `src/components` | `book` and its pages, `answer`, `chat`, `hadith`, `collections`, `auth`, `layout`, `paper` |
+| `src/scene` | The 3D book, the marbled paper, and which paper belongs to a question |
 | `src/lib` | API client, session, event stream, language |
 | `messages` | Every sentence of the interface, English and Urdu |
-| `tests` | `unit`, `e2e`, `fixtures` |
+| `design` | The design: its rules, the prototype and pictures of it |
+| `tests` | `unit`, `e2e`, `compare`, `fixtures` |
 
 - `openapi.json` is the contract. After the backend changes, export it again and run
   `pnpm types:api`:
@@ -88,12 +107,13 @@ browser  ->  Next.js server  /api/...      ->  FastAPI  /api/v1/...
   Invoke-WebRequest http://localhost:8000/openapi.json -OutFile openapi.json
   ```
 
-- `src/scene/starStates.ts` is the one place that translates the backend's status words. An unknown
-  word becomes "Working on your answer".
-- `src/styles/tokens.css` holds every colour, for the light and the dark theme. The 3D tiles take
-  theirs from `src/scene/palette.ts`.
-- One canvas serves the whole site. A page marks a place for it with `useSceneSlot`, and the
-  drawn version stays wherever 3D cannot or should not run.
+- `src/app/design.css` is the style sheet of the prototype with its numbers. What this site needs
+  beyond it stands at the end.
+- `src/lib/chat` translates the backend's status words into the three stages of checking. An unknown
+  word keeps the stage that is shown.
+- One canvas serves the whole site. It only draws while something moves. Without WebGL, and until the
+  3D has arrived, the same pages lie flat.
+- The paper of a question is made from its words, so the same question always has the same paper.
 - Preferences (language, theme, movement, hadith text language) are cookies, so the first page is
   already right.
 
@@ -125,28 +145,34 @@ browser  ->  Next.js server  /api/...      ->  FastAPI  /api/v1/...
 
 ## Speed
 
-Measured on 26 December 2026 with the production build, in Chrome on a two-core laptop, against the
+Measured on 27 December 2026 with the production build, in Chrome on a two-core laptop, against the
 stand-in backend. "Phone" is Chrome's imitation of a Pixel 7, its processor slowed four times on a
 1.6 Mbit/s line with 150 ms delay. **No real phone was used.**
 
-| | Desktop | Phone | Aim |
+| | Desktop | Slow phone | Aim |
 | --- | --- | --- | --- |
-| Largest content painted on `/` | 0.5 to 0.6 s | 1.3 s | under 2.5 s |
-| Layout shift, `/` and chat | 0 | under 0.001 | under 0.05 |
-| Slowest answer to a click or key | 56 ms | 160 ms | under 200 ms |
-| Frames a second once loaded | 60 | 60 | 60, and 30 on a phone |
+| First letters on `/` | 0.3 s | 1.5 s | |
+| The opening starts, and Skip works | 1.5 to 2.6 s | not shown, the 3D is too late | |
+| The page can be read and used, without Skip | **6.8 to 8.0 s** | **6.1 to 6.2 s** | under 2.5 s |
+| Layout shift, `/` and chat | 0 | 0 | under 0.05 |
+| Slowest answer to a click or key | 136 to 208 ms, the change of theme | 80 ms | under 200 ms |
+| Frames a second once loaded | 60, for moments 35 | 60, for moments 5 while pages are painted | 60, and 30 on a phone |
+
+The headline is late because the design begins with an opening of 5.2 seconds, and waits up to 2.5
+seconds for the 3D. Later visits in the same tab get an opening of 2.4 seconds, and reduced motion
+gets none. Changing the theme six times
+in a row took 120 to 168 ms each on the site, and the same in the prototype.
 
 | JavaScript, compressed | Size | Aim |
 | --- | --- | --- |
-| `/` before the 3D | 186 KB | under 200 KB |
-| The 3D, loaded afterwards | 273 KB | under 350 KB |
-| `/about` | 172 KB | under 200 KB |
-| `/login` and `/register` | **220 KB** | under 200 KB |
+| `/` and `/about` before anything else | 184 KB | under 200 KB |
+| The 3D, loaded afterwards | 155 KB | under 350 KB |
+| The checks of the backend's data, loaded afterwards | 30 KB | |
+| `/login` and `/register` | **229 KB** | under 200 KB |
 
 The sign-in pages are over the aim: they carry the form and validation libraries the project asks
-for. While the page and the 3D are still loading, the slowed phone draws as few as 18 frames a
-second for a few seconds. The 3D draws 5 calls and about 4,500 triangles, and nothing at all while
-it is at rest.
+for. A frame of the opening takes up to 215 drawing calls and 43,000 triangles. The book draws
+nothing at all while it is at rest.
 
 ## Licences
 

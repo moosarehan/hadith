@@ -13,7 +13,7 @@ export function withApp(
 ) {
   return (
     <NextIntlClientProvider locale={locale} messages={locale === "ur" ? ur : en} timeZone="UTC">
-      <Providers dir={locale === "ur" ? "rtl" : "ltr"} theme="light" motion="reduced" textLanguage={textLanguage}>
+      <Providers theme="light" motion="reduced" textLanguage={textLanguage}>
         {children}
       </Providers>
     </NextIntlClientProvider>

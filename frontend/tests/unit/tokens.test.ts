@@ -1,16 +1,16 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
-const css = readFileSync("src/styles/tokens.css", "utf8");
+const css = readFileSync("src/app/design.css", "utf8");
 
 function block(start: string): Record<string, string> {
   const body = css.slice(css.indexOf(start));
   const inner = body.slice(body.indexOf("{") + 1, body.indexOf("}"));
-  return Object.fromEntries([...inner.matchAll(/--([\w-]+):\s*([^;]+);/g)].map((match) => [match[1], match[2]?.trim()]));
+  return Object.fromEntries([...inner.matchAll(/--([\w-]+):\s*([^;}]+)/g)].map((match) => [match[1], match[2]?.trim()]));
 }
 
-const base = block(":root {");
-const themes = { light: { ...base, ...block('[data-theme="light"]') }, night: { ...base, ...block('[data-theme="night"]') } };
+const base = block(":root{");
+const themes = { light: base, night: { ...base, ...block(":root[data-theme=night]{") } };
 
 function colour(theme: Record<string, string>, name: string): string {
   const value = theme[name];
@@ -30,18 +30,13 @@ function contrast(a: string, b: string): number {
   return (light + 0.05) / (dark + 0.05);
 }
 
+/** The soft ink is only used on paper, never on the stone. */
 const TEXT_PAIRS = [
-  ["text", "page"], ["text", "surface"], ["text", "surface-sunk"], ["text", "highlight"],
-  ["text-muted", "page"], ["text-muted", "surface"], ["text-muted", "surface-sunk"],
-  ["link", "page"], ["link", "surface"], ["link", "surface-sunk"], ["link", "highlight"],
-  ["on-primary", "primary"], ["on-primary", "primary-hover"],
-  ["danger", "page"], ["danger", "surface"], ["on-danger", "danger"],
-  ["caution", "page"], ["caution", "surface"], ["caution", "caution-soft"],
+  ["ink", "page"], ["ink", "stone"], ["soft", "page"], ["red", "page"], ["on", "hide"],
 ] as const;
 
 const SHAPE_PAIRS = [
-  ["control-border", "page"], ["control-border", "surface"], ["control-border", "surface-sunk"],
-  ["focus", "page"], ["focus", "surface"], ["focus", "surface-sunk"],
+  ["line", "page"], ["line", "stone"], ["red", "page"], ["red", "stone"],
 ] as const;
 
 describe.each(Object.entries(themes))("%s theme", (_, theme) => {

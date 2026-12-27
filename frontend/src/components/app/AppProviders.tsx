@@ -4,7 +4,7 @@ import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from "@ta
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
-import { ApiError } from "@/lib/api/client";
+import { ApiError, loadChecks } from "@/lib/api/client";
 import { isSignedOut } from "@/lib/api/errors";
 import { onSessionEvent, reportSession } from "@/lib/auth/sessionEvents";
 import { forgetAllStreams } from "@/lib/chat/streams";
@@ -36,6 +36,10 @@ export function AppProviders({ children }: { children: ReactNode }) {
   useEffect(() => {
     here.current = pathname;
   }, [pathname]);
+
+  useEffect(() => {
+    loadChecks().catch(() => undefined);
+  }, []);
 
   useEffect(
     () =>

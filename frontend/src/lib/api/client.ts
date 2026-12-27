@@ -1,15 +1,3 @@
-import * as z from "zod";
-
-import {
-  collectionsSchema,
-  conversationDetailSchema,
-  conversationPageSchema,
-  conversationSchema,
-  errorBodySchema,
-  hadithsSchema,
-  userSchema,
-} from "@/lib/api/schemas";
-
 /** Status 0 means that no answer arrived at all. */
 export class ApiError extends Error {
   readonly raisedAt = Date.now();
@@ -25,8 +13,23 @@ export class ApiError extends Error {
   }
 }
 
+type Checks = typeof import("@/lib/api/checks");
+
+/**
+ * The checks weigh 32 KB, and no page needs them to appear. They are loaded right after the page, and
+ * always before a request is sent: no answer is used unchecked.
+ */
+export async function loadChecks(): Promise<Checks> {
+  try {
+    return await import("@/lib/api/checks");
+  } catch {
+    throw new ApiError(0, "network");
+  }
+}
+
 export async function errorFrom(response: Response): Promise<ApiError> {
-  const parsed = errorBodySchema.safeParse(await response.json().catch(() => null));
+  const body: unknown = await response.json().catch(() => null);
+  const parsed = (await loadChecks()).errorBodySchema.safeParse(body);
   const wait = Number.parseInt(response.headers.get("retry-after") ?? "", 10);
   return new ApiError(response.status, parsed.success ? parsed.data.error.code : "error", Number.isFinite(wait) ? wait : null);
 }
@@ -51,30 +54,30 @@ export async function send(path: string, init: { method?: string; body?: unknown
   return response;
 }
 
-async function json<Schema extends z.ZodType>(schema: Schema, ...request: Parameters<typeof send>): Promise<z.infer<Schema>> {
+async function json<Result>(choose: (checks: Checks) => { parse: (value: unknown) => Result }, ...request: Parameters<typeof send>): Promise<Result> {
+  const schema = choose(await loadChecks());
   const response = await send(...request);
   return schema.parse(await response.json());
 }
 
-const sessionSchema = z.object({ user: userSchema });
 const PAGE_SIZE = 30;
 
 export const api = {
-  signIn: (body: { email: string; password: string }) => json(sessionSchema, "/auth/login", { method: "POST", body }),
-  register: (body: { email: string; password: string }) => json(sessionSchema, "/auth/register", { method: "POST", body }),
+  signIn: (body: { email: string; password: string }) => json((checks) => checks.sessionSchema, "/auth/login", { method: "POST", body }),
+  register: (body: { email: string; password: string }) => json((checks) => checks.sessionSchema, "/auth/register", { method: "POST", body }),
   signOut: () => send("/auth/logout", { method: "POST", body: {} }),
-  me: (signal?: AbortSignal) => json(sessionSchema, "/auth/me", { signal }),
+  me: (signal?: AbortSignal) => json((checks) => checks.sessionSchema, "/auth/me", { signal }),
   conversations: (offset: number, signal?: AbortSignal) =>
-    json(conversationPageSchema, `/conversations?limit=${PAGE_SIZE}&offset=${offset}`, { signal }),
-  conversation: (id: string, signal?: AbortSignal) => json(conversationDetailSchema, `/conversations/${encodeURIComponent(id)}`, { signal }),
+    json((checks) => checks.conversationPageSchema, `/conversations?limit=${PAGE_SIZE}&offset=${offset}`, { signal }),
+  conversation: (id: string, signal?: AbortSignal) => json((checks) => checks.conversationDetailSchema, `/conversations/${encodeURIComponent(id)}`, { signal }),
   createConversation: (title: string | undefined) =>
-    json(conversationSchema, "/conversations", { method: "POST", body: title ? { title } : {} }),
+    json((checks) => checks.conversationSchema, "/conversations", { method: "POST", body: title ? { title } : {} }),
   renameConversation: (id: string, title: string) =>
-    json(conversationSchema, `/conversations/${encodeURIComponent(id)}`, { method: "PATCH", body: { title } }),
+    json((checks) => checks.conversationSchema, `/conversations/${encodeURIComponent(id)}`, { method: "PATCH", body: { title } }),
   deleteConversation: (id: string) => send(`/conversations/${encodeURIComponent(id)}`, { method: "DELETE" }),
-  collections: (signal?: AbortSignal) => json(collectionsSchema, "/collections", { signal }),
+  collections: (signal?: AbortSignal) => json((checks) => checks.collectionsSchema, "/collections", { signal }),
   hadith: (collection: string, number: string, signal?: AbortSignal) =>
-    json(hadithsSchema, `/hadiths/${encodeURIComponent(collection)}/${encodeURIComponent(number)}`, { signal }),
+    json((checks) => checks.hadithsSchema, `/hadiths/${encodeURIComponent(collection)}/${encodeURIComponent(number)}`, { signal }),
   ask: (conversationId: string, message: string, signal: AbortSignal) =>
     send(`/conversations/${encodeURIComponent(conversationId)}/messages/stream`, { method: "POST", body: { message }, signal }),
 };

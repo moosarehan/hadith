@@ -1,0 +1,5 @@
+Read design/DESIGN.md from start to finish. Then open every image in design/screens, and run design/prototype in a browser to see how it moves.
+
+This design is final. Build exactly this, by moving the code in design/prototype into our app. Do not invent a new look and do not simplify it. Keep the API, login, streaming, routes and tests as they are.
+
+First compare DESIGN.md with this codebase and tell me about anything that conflicts. Then plan phase 1 only and wait for my go-ahead. After every phase, show me your screenshots next to the matching image in design/screens, and stop.

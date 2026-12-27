@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hadith Lens prototype</title>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.module.js"}}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Amiri&family=Anek+Latin:wght@400..700&family=Gentium+Book+Plus:wght@400;700&family=Gulzar&display=swap">
+<link rel="stylesheet" href="design.css">
+</head>
+<body>
+<canvas id="scene" aria-hidden="true"></canvas>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><filter id="ink" x="-4%" y="-12%" width="108%" height="124%"><feGaussianBlur stdDeviation="0"/><feComponentTransfer><feFuncA type="linear" slope="1" intercept="0"/></feComponentTransfer></filter></svg>
+<header>
+  <button class="brand" id="home0"><span class="mark done" aria-hidden="true"></span><span data-t="brand">Hadith Lens</span></button>
+  <button id="new" data-t="again" hidden>New question</button>
+  <button id="menu" aria-expanded="false" aria-controls="nav" data-t="menu">Menu</button>
+  <div id="nav">
+    <button id="coll" data-t="colls">Collections</button>
+    <button id="how" data-t="how">How answers are checked</button>
+    <div class="seg" id="lang" dir="ltr" role="radiogroup" aria-label="Language"><button role="radio" lang="en" aria-checked="true">English</button><button role="radio" lang="ur" aria-checked="false">اردو</button><i aria-hidden="true"></i></div>
+    <button id="lamp" aria-pressed="false" data-t="night">Night</button>
+  </div>
+</header>
+<main>
+  <section class="page" id="left" aria-live="off">
+    <div id="home" style="display:contents">
+      <h1 data-t="h1">Ask a question.
+Read the hadith
+behind the answer.</h1>
+      <form id="ask" autocomplete="off">
+        <label for="q" data-t="label">Write your question</label>
+        <div class="write"><input id="q" maxlength="4000" dir="auto" placeholder=" " aria-describedby="hint"><span class="ghost" aria-hidden="true"></span><button class="go" data-t="ask">Ask</button></div>
+        <p class="hint" id="hint" data-t="hint">English, Urdu or Roman Urdu.</p>
+      </form>
+      <div class="small"><p data-t="note">Every hadith is shown in full. For a ruling on your own situation, ask a qualified scholar.</p><button class="link" id="tocoll" data-t="browse">Browse the six collections</button></div>
+    </div>
+    <div id="check" style="display:contents" hidden>
+      <canvas class="bath" id="bath1" width="2" height="1" aria-hidden="true"></canvas>
+      <p id="stage" role="status"></p>
+      <ul id="found"></ul>
+    </div>
+  </section>
+  <section class="page" id="plate"><div class="in"><h2 data-t="six">The six collections</h2><ul id="counts"></ul><button class="link" id="browse" data-t="browseB">Browse them</button></div></section>
+  <section class="page" id="right" aria-hidden="true"><div><p data-t="asked">You asked</p><q></q></div><canvas class="bath" id="bath" width="2" height="1"></canvas></section>
+  <article id="read" tabindex="-1"><div class="leafgrid" id="grid"></div></article>
+  <div id="more"><div class="lane"><form class="ruled" autocomplete="off"><label class="sr" for="q2" data-t="follow">Ask a follow-up</label><input id="q2" dir="auto" data-p="follow" placeholder="Ask a follow-up"><button class="go" data-t="ask">Ask</button></form></div></div>
+  <section id="shelf" aria-labelledby="shelfh"><div class="top"><h2 id="shelfh" data-t="six">The six collections</h2><p data-t="shelfp">The thicker the volume, the more hadiths it holds.</p></div><div id="vols"></div>
+    <aside id="pick" class="ruled" hidden><h3></h3><p class="ar" lang="ar" dir="rtl"></p><dl></dl><form id="go" autocomplete="off"><label for="num" data-t="num">Go to a hadith number</label><div class="write"><input id="num" inputmode="numeric" maxlength="6" placeholder="1"><button class="go" data-t="openn">Open</button></div></form><button class="link" id="unpick" data-t="back">Back to all six</button></aside></section>
+</main>
+<div id="foot"><span data-t="proto">Prototype with one sample answer.</span><button id="replay" data-t="replay">Replay the opening</button></div>
+<button id="skip" data-t="skip">Skip</button>
+<div id="say" role="status"></div>
+<dialog id="about" class="ruled">
+  <h2 data-t="howH" tabindex="-1" autofocus style="outline:0">The circle, the dot and the red line</h2>
+  <p data-t="how1">When scholars copied hadith by hand, they closed each one with an empty circle. Once the copy had been read against its original, they put a dot inside.</p>
+  <div class="row"><span class="mark" aria-hidden="true"></span><p data-t="how2">An empty circle: the hadith was found, and is still being checked against your question.</p></div>
+  <div class="row"><span class="mark done" aria-hidden="true"></span><p data-t="how3">A dot: it fits the question, and the explanation beside it was compared with its text.</p></div>
+  <div class="row"><span class="over" aria-hidden="true"></span><p data-t="how5">A red line above the words: the explanation beside the hadith rests on them.</p></div>
+  <p data-t="how4">None of these says how authentic a hadith is. That comes from the scholars named beside each one.</p>
+  <form method="dialog"><button class="go" data-t="close">Close</button></form>
+</dialog>
+<script type="module">
+import { sheet } from './marble.js';
+import { HADITHS, BOOKS, paperFor } from './sample.js';
+const FOUND = [['bukhari:1302', 'Sahih al-Bukhari 1302', 'صحیح البخاری 1302'], [0, 'Sahih al-Bukhari 5174', 'صحیح البخاری 5174', 'About visiting patients, not patience', 'مریض کی عیادت کے بارے میں، صبر کے نہیں'], ['bukhari:5645', 'Sahih al-Bukhari 5645', 'صحیح البخاری 5645'], [0, 'Sahih al-Bukhari 5690', 'صحیح البخاری 5690', 'About food for a patient', 'مریض کی غذا کے بارے میں'], ['tirmidhi:2464', 'Jami at-Tirmidhi 2464', 'جامع الترمذی 2464'], [0, 'Sahih al-Bukhari 5745', 'صحیح البخاری 5745', 'A prayer for a patient', 'مریض کے لیے دعا']];
+const UR = { brand: 'حدیث لینز', menu: 'مینو', colls: 'کتابیں', how: 'جانچ کا طریقہ', night: 'رات', day: 'دن', again: 'نیا سوال', h1: 'سوال پوچھیں۔\nجواب کے پیچھے\nموجود حدیث پڑھیں۔', label: 'اپنا سوال لکھیں', hint: 'اردو، رومن اردو یا انگریزی میں۔', ask: 'پوچھیں', note: 'ہر حدیث مکمل دکھائی جاتی ہے۔ اپنے ذاتی معاملے کے شرعی حکم کے لیے مستند عالم سے پوچھیں۔', six: 'چھ کتابیں', browse: 'چھ کتابیں دیکھیں', browseB: 'کتابیں دیکھیں', shelfp: 'جلد جتنی موٹی، احادیث اتنی زیادہ۔', num: 'حدیث نمبر پر جائیں', openn: 'کھولیں', back: 'تمام کتابیں', by: 'مرتب', died: 'وفات', here: 'اس میں احادیث', hadiths: 'احادیث', asked: 'آپ کا سوال', follow: 'مزید پوچھیں', proto: 'نمونہ، صرف ایک مثالی جواب کے ساتھ۔', replay: 'آغاز دوبارہ دیکھیں', skip: 'آگے بڑھیں', howH: 'دائرہ، نقطہ اور سرخ لکیر', how1: 'جب علماء ہاتھ سے حدیث نقل کرتے تو ہر حدیث کے آخر میں خالی دائرہ بناتے۔ نقل کو اصل سے ملا لینے کے بعد اس میں نقطہ لگا دیتے۔', how2: 'خالی دائرہ: حدیث ملی ہے اور ابھی آپ کے سوال سے ملا کر دیکھی جا رہی ہے۔', how3: 'نقطہ: حدیث سوال سے متعلق ہے، اور ساتھ لکھی وضاحت اس کے متن سے ملا لی گئی ہے۔', how5: 'الفاظ کے اوپر سرخ لکیر: ساتھ لکھی وضاحت انہی الفاظ پر مبنی ہے۔', how4: 'ان میں سے کوئی نشان حدیث کی صحت نہیں بتاتا۔ وہ ہر حدیث کے ساتھ درج علماء کے حکم سے معلوم ہوتی ہے۔', close: 'بند کریں', s1: 'چھ کتابوں میں تلاش', s2: 'کون سی احادیث سوال سے متعلق ہیں؟', s3: 'وضاحت کو احادیث سے ملایا جا رہا ہے', fits: 'متعلق ہے', kept: 'تین احادیث ملیں', coll: 'صحیح', collN: 'اس کتاب میں شامل ہونے کی بنا پر', differ: 'اس حدیث پر علماء کا اختلاف ہے', copy: 'حدیث نقل کریں', copied: 'مکمل حدیث حوالے کے ساتھ نقل ہو گئی', made: 'حاشیے کی وضاحت زبان کے ماڈل نے لکھی ہے اور غلط ہو سکتی ہے۔ بھروسا کرنے سے پہلے حدیث خود پڑھیں۔', only: 'اس نمونے میں صرف صبر والے سوال کا جواب ہے۔', onlyN: 'اس نمونے میں صرف بخاری 1302، بخاری 5645 اور ترمذی 2464 موجود ہیں۔', noCopy: 'نقل نہیں ہو سکی۔ متن کو منتخب کر کے نقل کریں۔' };
+const EN = { day: 'Day', s1: 'Searching six collections', s2: 'Checking which hadiths fit your question', s3: 'Comparing each note with its hadith', fits: 'Fits the question', kept: 'Three hadiths fit this question', coll: 'Sahih', collN: 'By inclusion in the collection', differ: 'Scholars differ', copy: 'Copy hadith', copied: 'Copied in full, with its reference', made: 'The notes in the margin are written by a language model and can be wrong. Read the hadith itself before you rely on one.', only: 'This prototype only holds the answer about patience.', onlyN: 'This prototype only holds Bukhari 1302, Bukhari 5645 and Tirmidhi 2464.', noCopy: 'Couldn’t copy. Select the text and copy it instead.', by: 'Compiled by', died: 'Died', here: 'Hadiths here', hadiths: 'hadiths' };
+const TRIES = [['Hadith about patience'], ['Sabr par hadith'], ['صبر کے بارے میں حدیث', 1], ['Bukhari 1302']];
+const $ = s => document.querySelector(s), all = s => [...document.querySelectorAll(s)], root = document.documentElement;
+all('[data-t]').forEach(e => EN[e.dataset.t] ??= e.textContent); all('[data-p]').forEach(e => EN[e.dataset.p] ??= e.placeholder);
+let ur = false, dim = window.NIGHT || false, book = null, view = 'opening', run = 0, asked = '', solo = null, picked = null, lay = null;
+const calm = matchMedia('(prefers-reduced-motion:reduce)').matches, T = k => (ur ? UR : EN)[k] ?? k, wait = ms => new Promise(r => setTimeout(r, calm ? Math.min(ms, 500) : ms)), clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
+const reach = (k, v) => new Promise(done => { (function look() { if (!book || calm || book.state[k] >= v) done(); else requestAnimationFrame(look); })(); });
+const isUr = s => /[\u0600-\u06ff]/.test(s), num = n => n.toLocaleString('en-US');
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const tell = m => { const s = $('#say'); s.textContent = m; s.classList.add('on'); clearTimeout(tell.t); tell.t = setTimeout(() => s.classList.remove('on'), 3200); };
+const tongue = (e, text) => { e.textContent = text; e.lang = isUr(text) ? 'ur' : 'en'; e.dir = isUr(text) ? 'rtl' : 'ltr'; };
+
+// ---------- each question gets its own sheet of marbled paper ----------
+const bath = { k: 0, to: 0, t: 0, w: 760, raf: 0 };
+function paint(k, w = bath.w) { sheet({ ...paperFor(asked), w, h: w / 2, zoom: .62, made: k, into: $(lay?.both ? '#bath' : '#bath1') }); }
+function comb(to, ms) { // work the paper from its present state to `to`
+  if (calm) { bath.k = to; return paint(to); } const from = bath.k, t0 = performance.now(); cancelAnimationFrame(bath.raf);
+  (function step(now) { const k = clamp((now - t0) / ms), a = performance.now(); bath.k = from + (to - from) * k; paint(bath.k); if (performance.now() - a > 34 && bath.w > 380) bath.w = bath.w * .7 & ~1; if (k < 1) bath.raf = requestAnimationFrame(step); else if (to === 1) paint(1, 1200); })(t0);
+}
+
+// ---------- words ----------
+function words() {
+  root.lang = ur ? 'ur' : 'en'; root.dir = ur ? 'rtl' : 'ltr';
+  all('[data-t]').forEach(e => e.textContent = T(e.dataset.t)); all('[data-p]').forEach(e => e.placeholder = T(e.dataset.p));
+  $('#lang').classList.toggle('ur', ur); all('#lang button').forEach(b => { const on = (b.lang === 'ur') === ur; b.setAttribute('aria-checked', on); b.tabIndex = on ? 0 : -1; });
+  $('#counts').replaceChildren(...BOOKS.map(b => { const li = el('li'); li.append(el('span', '', ur ? b.ur : b.short), el('span', '', num(b.n))); return li; }));
+  $('#vols').replaceChildren(...BOOKS.map((b, i) => { const v = el('button', 'vol'); v.append(el('b', '', ur ? b.ur : b.en), el('span', '', num(b.n) + ' ' + T('hadiths'))); v.onmouseenter = v.onfocus = () => book?.hover(i); v.onmouseleave = v.onblur = () => book?.hover(-1); v.onclick = () => choose(i); return v; }));
+  light(); answer(); if (picked != null) card(); book?.flip(ur);
+}
+function light() { root.classList.toggle('dim', dim); $('#lamp').setAttribute('aria-pressed', dim); $('#lamp').textContent = T(dim ? 'day' : 'night'); book?.setNight(dim); }
+
+// ---------- the answer: hadith in the centre, explanation in the margin ----------
+function marked(e, text, [a, z]) { e.append(text.slice(0, a), el('span', 'key', text.slice(a, z)), text.slice(z)); }
+function answer() {
+  const g = $('#grid'), list = solo ? HADITHS.filter(h => h.id === solo) : HADITHS; g.replaceChildren(); root.classList.toggle('solo', !!solo);
+  const frame = el('div', 'frame'), svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); svg.id = 'threads'; svg.setAttribute('aria-hidden', 'true');
+  const head = el('div', 'head'), label = el('div', 'label ruled'), h2 = el('h2'), c = el('canvas'); c.setAttribute('aria-hidden', 'true');
+  if (solo) { const h = list[0]; tongue(h2, ur ? h.citeUr : h.cite); label.append(h2, el('p', '', ur ? h.chapterUr : h.chapter)); const b = BOOKS.find(b => solo.startsWith(b.id)); sheet({ seed: b.seed, paper: b.paper, comb: b.comb, w: 1400, h: 700, zoom: .62, into: c }); }
+  else { tongue(h2, asked || TRIES[0][0]); label.append(h2, el('p', '', T('kept'))); sheet({ ...paperFor(asked || TRIES[0][0]), w: 1400, h: 700, zoom: .62, into: c }); }
+  head.append(c, label); head.style.gridRow = 1; g.append(frame, head);
+  list.forEach((h, i) => {
+    const row = i + 2, note = el('div', 'note'), b = el('button', '', ur ? h.sayUr : h.say); note.style.gridRow = row; b.type = 'button'; b.setAttribute('aria-describedby', 'h' + i); if (!solo) note.append(b);
+    const s = el('section', 'had'); s.style.gridRow = row; s.id = 'h' + i;
+    const t = el('h3', '', ur ? h.citeUr : h.cite), ch = el('p', 'ch', ur ? h.chapterUr : h.chapter), ar = el('p', 'ar'); ar.lang = 'ar'; ar.dir = 'rtl'; if (solo) t.hidden = ch.hidden = true;
+    // The chain of narrators is set in softer ink and the quoted words in full ink. The characters are untouched.
+    const [ka, kz] = h.key.ar, a = h.ar.indexOf('"'), z = h.ar.lastIndexOf('"'), full = a > -1 && z > a ? [a, z + 1] : [ka, kz], mid = el('b'); mid.append(h.ar.slice(full[0], ka), el('span', 'key', h.ar.slice(ka, kz)), h.ar.slice(kz, full[1])); ar.append(h.ar.slice(0, full[0]), mid, h.ar.slice(full[1]));
+    const tr = el('p', 'tr'); tr.lang = ur ? 'ur' : 'en'; tr.dir = ur ? 'rtl' : 'ltr'; marked(tr, ur ? h.ur : h.en, ur ? h.key.ur : h.key.en);
+    const stop = () => { const d = el('div', 'stop'); d.append(el('span', 'mark done')); return d; }; s.append(t, ch, ar, tr, stop());
+    // a filled square is sahih, half-filled is hasan, empty is weak
+    const app = el('div', 'app'), sq = k => el('i', 'g ' + (/daif|weak/i.test(k) ? 'none' : /hasan/i.test(k) ? 'half' : 'full')), st = el('strong'); app.style.gridRow = row;
+    if (h.grades.length) { st.textContent = T('differ'); const dl = el('dl'); h.grades.forEach(([n, k]) => dl.append(sq(k), el('dt', '', n), el('dd', '', k))); app.append(st, dl); } else { st.append(sq('sahih'), T('coll')); app.append(st, el('span', '', T('collN'))); }
+    const cp = el('button', 'link', T('copy')); cp.type = 'button'; cp.onclick = () => navigator.clipboard?.writeText([h.cite, h.ar, ur ? h.ur : h.en, h.grades.length ? h.grades.map(x => x.join(': ')).join('; ') : 'Sahih (by inclusion in the collection)'].join('\n\n')).then(() => tell(T('copied')), () => tell(T('noCopy'))); app.append(cp);
+    const end = stop(); end.className = 'endmark' + (i === list.length - 1 ? ' last' : ''); end.style.display = 'none'; app.append(end);
+    const hot = on => { s.classList.toggle('hot', on); svg.children[i]?.classList.toggle('hot', on); };
+    for (const e of [note, s]) { e.onmouseenter = () => hot(true); e.onmouseleave = () => hot(false); } b.onfocus = () => hot(true); b.onblur = () => hot(false);
+    b.onclick = () => s.scrollIntoView({ behavior: calm ? 'auto' : 'smooth', block: 'center' }); g.append(note, s, app); if (view === 'reading') s.classList.add('seen');
+  });
+  const made = el('p', 'made', T('made')); made.hidden = !!solo; g.append(made, svg); arrange();
+}
+function arrange() { // rows, and the red threads that tie each note to its hadith
+  const g = $('#grid'), narrow = innerWidth <= 1080, n = all('.had').length;
+  all('.note').forEach((e, i) => e.style.gridRow = narrow ? i * 2 + 2 : i + 2); all('.had').forEach((e, i) => e.style.gridRow = narrow ? i * 2 + 2 : i + 2); all('.app').forEach((e, i) => e.style.gridRow = narrow ? i * 2 + 3 : i + 2);
+  const last = narrow ? n * 2 + 2 : n + 2, f = $('.frame'), m = $('.made'); if (f) f.style.gridRow = `1/${last}`; if (m) { m.style.gridRow = last; if (f) f.style.bottom = innerWidth <= 760 && !solo ? m.offsetHeight + 48 + 'px' : ''; }
+  const svg = $('#threads'); if (!svg) return; svg.replaceChildren(); if (solo) return; const o = g.getBoundingClientRect();
+  all('.note').forEach((e, i) => { const b = e.firstChild.getBoundingClientRect(), r = document.createRange(), h = $('#h' + i + ' h3'); r.selectNodeContents(h); const q = r.getBoundingClientRect(), p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    const y0 = b.top - o.top - 8, x0 = (ur ? b.right : b.left) - o.left, x1 = (ur ? q.right + 12 : q.left - 12) - o.left, y1 = q.top + q.height / 2 - o.top, s = ur ? -1 : 1, bend = (ur ? b.left - 22 : b.right + 22) - o.left;
+    p.setAttribute('d', `M${x0} ${y0}H${bend}C${bend + s * 14} ${y0} ${x1 - s * 30} ${y1} ${x1} ${y1}`); svg.append(p); });
+}
+function sew() { // threads are drawn, then the lines above the words they lead to
+  if (calm) return all('.had').forEach(s => s.classList.add('seen'));
+  all('#threads path').forEach(p => { const n = p.getTotalLength() || 1; p.style.transition = 'none'; p.style.strokeDasharray = n; p.style.strokeDashoffset = ur ? -n : n; p.getBoundingClientRect(); p.style.transition = ''; });
+  const io = new IntersectionObserver(es => es.forEach(e => { if (!e.isIntersecting) return; io.unobserve(e.target); const i = +e.target.id.slice(1), p = $('#threads').children[i]; if (p) p.style.strokeDashoffset = 0; setTimeout(() => e.target.classList.add('seen'), 650); }), { root: $('#read'), rootMargin: '0px 0px -12% 0px' }); all('.had').forEach(s => io.observe(s));
+}
+
+// ---------- pages laid on the 3D paper ----------
+function fit(w, h, p) {
+  const [a, b, c, d] = p, dx1 = b[0] - c[0], dx2 = d[0] - c[0], dx3 = a[0] - b[0] + c[0] - d[0], dy1 = b[1] - c[1], dy2 = d[1] - c[1], dy3 = a[1] - b[1] + c[1] - d[1], D = dx1 * dy2 - dx2 * dy1, g = (dx3 * dy2 - dx2 * dy3) / D, k = (dx1 * dy3 - dx3 * dy1) / D;
+  const A = b[0] - a[0] + g * b[0], B = d[0] - a[0] + k * d[0], E = b[1] - a[1] + g * b[1], F = d[1] - a[1] + k * d[1];
+  return `matrix3d(${A / w},${E / w},0,${g / w},${B / h},${F / h},0,${k / h},0,0,1,0,${a[0]},${a[1]},0,1)`;
+}
+const pages = { left: $('#left'), right: $('#right'), plate: $('#plate') };
+function place(q) {
+  for (const k in pages) { const e = pages[k]; if (!e.classList.contains('on')) continue; const w = e.offsetWidth, h = e.offsetHeight, p = q[k], square = Math.abs(p[0][1] - p[1][1]) < .6 && Math.abs(p[0][0] - p[3][0]) < .6 && Math.abs(p[1][0] - p[0][0] - w) < 2.5; e.style.transform = square ? `translate(${Math.round(p[0][0])}px,${Math.round(p[0][1])}px)` : fit(w, h, p); }
+  if (q.box?.length === BOOKS.length) all('.vol').forEach((v, i) => { const [a, b, c, d] = q.box[i], w = Math.max(c - a, 120), cap = lay.phone ? 46 : 62; v.style.width = w + 'px'; v.style.height = d - b + cap + 'px'; v.style.transform = `translate(${(a + c - w) / 2}px,${b}px)`; });
+}
+function measure(L) {
+  lay = { ...L, iw: L.w * (1 - L.m.o - L.m.g), ih: L.h * (1 - L.m.t - L.m.b) }; const u = L.h / 10;
+  for (const [k, e] of Object.entries(pages)) { const w = Math.round(k === 'plate' ? (lib?.PLATE.w || 3.8) * u : lay.iw), h = Math.round(k === 'plate' ? (lib?.PLATE.h || 4.7) * u : lay.ih); e.style.width = w + 'px'; e.style.height = h + 'px'; e.style.setProperty('--pw', w + 'px'); }
+  root.classList.toggle('one', !L.both); root.classList.toggle('drawer', !L.side); pages.plate.hidden = !L.both;
+  if (!book) { const x = L.left + L.w * L.m.o, y = L.top + L.h * L.m.t; pages.left.style.transform = `translate(${x}px,${y}px)`; pages.right.hidden = true; }
+  arrange();
+}
+
+// ---------- ink ----------
+function soak(e, ms = 850) { // letters bleed into the paper, then sharpen
+  if (calm || !book) return; const [blur, tr] = $('#ink').children, f = tr.firstElementChild, t0 = performance.now(); e.style.filter = 'url(#ink)';
+  (function step(now) { const k = clamp((now - t0) / ms), q = 1 - (1 - k) ** 2; if (k >= 1) return e.style.filter = ''; blur.setAttribute('stdDeviation', (1 - q) * 6.5); f.setAttribute('slope', 1 + (1 - q) * 9); f.setAttribute('intercept', -(1 - q) * 3.4); requestAnimationFrame(step); })(t0);
+}
+function lift(input, text) { // the question leaves the line as loose ink
+  if (calm) return; const r = input.getBoundingClientRect(), pad = 60, W = r.width + pad * 2, H = r.height + pad * 2, d = Math.min(devicePixelRatio, 2), c = el('canvas', 'dust'), g = c.getContext('2d', { willReadFrequently: true }), rtl = isUr(text), col = getComputedStyle(root).getPropertyValue('--ink');
+  c.width = W * d; c.height = H * d; c.style.cssText = `left:${r.left - pad}px;top:${r.top - pad}px;width:${W}px;height:${H}px`; g.scale(d, d); g.font = getComputedStyle(input).font; g.fillStyle = col; g.textBaseline = 'middle'; g.textAlign = rtl ? 'right' : 'left'; g.fillText(text, rtl ? W - pad : pad, H / 2, r.width);
+  const im = g.getImageData(0, 0, c.width, c.height).data, P = [], s = d > 1 ? 3 : 2; for (let y = 0; y < c.height; y += s) for (let x = 0; x < c.width; x += s) if (im[(y * c.width + x) * 4 + 3] > 110) P.push([x / d, y / d, Math.random(), Math.random()]);
+  document.body.append(c); const t0 = performance.now(); (function step(now) { const t = (now - t0) / 780; if (t >= 1) return c.remove(); g.clearRect(0, 0, W, H); g.fillStyle = col; for (const [x, y, a, b] of P) { const k = clamp(t * 1.7 - (rtl ? 1 - x / W : x / W) * .7), e = k * k; if (k < 1) { const z = s / d * (1 - k * .8); g.globalAlpha = 1 - e; g.fillRect(x + e * (18 + 46 * a), y - e * (8 + 40 * b) + Math.sin(x * .09 + k * 5) * 5 * k, z, z); } } requestAnimationFrame(step); })(t0);
+}
+let tryAt = 0; const ghost = $('.ghost');
+function example(i) { tryAt = i % TRIES.length; const [t, u] = TRIES[tryAt]; ghost.textContent = t; ghost.classList.toggle('u', !!u); }
+example(0); if (!calm) setInterval(() => { if (view !== 'home' || document.hidden || $('#q').value || !pages.left.classList.contains('on')) return; ghost.classList.add('out'); setTimeout(() => { example(tryAt + 1); ghost.classList.replace('out', 'in'); ghost.getBoundingClientRect(); ghost.classList.remove('in'); }, 360); }, 3600);
+
+// ---------- the flow ----------
+function show(v) {
+  view = v; root.classList.toggle('reading', v === 'reading'); root.classList.toggle('busy', v === 'opening' || v === 'checking'); root.classList.toggle('opening', v === 'opening'); $('#home').hidden = v === 'checking'; $('#check').hidden = v !== 'checking';
+  $('#home').style.display = v === 'checking' ? 'none' : 'contents'; $('#check').style.display = v === 'checking' ? 'contents' : 'none';
+  $('#new').hidden = v !== 'reading' && v !== 'shelf'; $('#skip').hidden = !(v === 'opening' || v === 'checking'); $('#foot').style.visibility = v === 'home' ? '' : 'hidden';
+  $('#read').inert = $('#more').inert = v !== 'reading'; pages.left.inert = pages.plate.inert = v === 'reading' || v === 'shelf'; $('#shelf').inert = v !== 'shelf'; $('#shelf').classList.toggle('on', v === 'shelf'); $('#coll').hidden = v === 'shelf';
+}
+const lay2 = on => { pages.left.classList.toggle('on', on); pages.plate.classList.toggle('on', on); if (on) book?.wake(120); };
+async function open(dur) {
+  const id = ++run; show('opening'); lay2(false); pages.right.classList.remove('on');
+  if (book) { book.stop(false); book.reset(); book.jump(0); const done = book.open(dur); setTimeout(() => { if (id !== run) return; lay2(true); soak($('h1')); }, Math.max(0, dur * 1000 * .83)); await done; }
+  if (id !== run) return; lay2(true); show('home'); book?.wake(200); shelve(); try { sessionStorage.setItem('opened', '1'); } catch { }
+}
+function finish() { if (view === 'opening') { run++; book?.jump(lib.INTRO); lay2(true); show('home'); shelve(); } else if (view === 'checking') { run++; cancelAnimationFrame(bath.raf); read(); } }
+async function check(text) {
+  text = text.trim(); const one = /^(?:sahih\s+)?(?:al-)?bukhari\s+(\d+)$/i.exec(text) || /^(?:jami\s+)?(?:at-)?tirmidhi\s+(\d+)$/i.exec(text);
+  if (one) { const id = (/bukhari/i.test(text) ? 'bukhari:' : 'tirmidhi:') + one[1]; if (!HADITHS.some(h => h.id === id)) return tell(T('onlyN')); lift($('#q'), text); solo = id; answer(); return read(); }
+  if (!/patien|sabr|صبر/i.test(text)) return tell(T('only'));
+  const id = ++run; lift($('#q'), text); asked = text; solo = null; const live = () => id === run; document.activeElement?.blur(); answer();
+  tongue($('#right q'), asked); cancelAnimationFrame(bath.raf); bath.k = 0; paint(0);
+  const list = $('#found'); list.replaceChildren(...FOUND.map(([k, en, u, why, whyU]) => { const li = el('li'); li.append(el('span', 'mark'), el('b', '', ur ? u : en), el('i', '', k ? T('fits') : ur ? whyU : why)); return li; }));
+  $('#q').style.opacity = 0; await wait(book ? 260 : 0); lay2(false); $('#q').style.opacity = ''; await wait(book ? 200 : 0); if (!live()) return; show('checking'); $('#stage').textContent = T('s1');
+  if (book) { const t = book.turn(); await reach('turn', .5); if (!live()) return; pages.left.classList.add('on'); book.wake(60); await t; } else pages.left.classList.add('on');
+  if (!live()) return; if (lay.both && book) { pages.right.classList.add('on'); book.wake(60); } comb(.34, 1500);
+  const li = [...list.children]; for (const e of li) { if (!live()) return; e.classList.add('in'); await wait(190); }
+  await wait(420); if (!live()) return; $('#stage').textContent = T('s2'); comb(.72, 2600);
+  for (const [i, e] of li.entries()) { await wait(350); if (!live()) return; e.classList.add('said'); if (!FOUND[i][0]) e.classList.add('no'); }
+  await wait(600); if (!live()) return; $('#stage').textContent = T('s3'); comb(1, 1700);
+  for (const [i, e] of li.entries()) if (FOUND[i][0]) { await wait(540); if (!live()) return; e.querySelector('.mark').classList.add('done'); }
+  await wait(950); if (live()) read();
+}
+async function read() {
+  lay2(false); pages.right.classList.remove('on'); const id = ++run, far = view === 'shelf'; if (book && !far) { book.dive(1); await reach('dive', .43); } if (id !== run) return; show('reading'); $('#read').scrollTop = 0; arrange(); sew(); $('#read').focus({ preventScroll: true });
+  await wait(900); if (id === run) book?.stop(true);
+}
+async function again() { const id = ++run; book?.stop(false); if (book) { const s = book.state; s.turn = 0; if (s.shelf && view === 'reading') s.shelf = s.pick = s.dive = 0; } $('#q').value = ''; const from = view; unpick(true); show('home'); if (from === 'shelf') await book?.shelf(0); else await book?.dive(0); if (id !== run) return; lay2(true); $('#q').focus({ preventScroll: true }); }
+
+// ---------- the shelf ----------
+function title(b) { // the paper label on each volume, ruled like everything else
+  const c = el('canvas'), g = c.getContext('2d'); c.width = 630; c.height = 840; g.fillStyle = '#f8f7f4'; g.fillRect(0, 0, 630, 840); const r = (d, w, col) => { g.strokeStyle = col; g.lineWidth = w; g.strokeRect(d, d, 630 - 2 * d, 840 - 2 * d); }; r(26, 3, '#161514'); r(38, 8, '#161514'); r(50, 3, '#a3231c');
+  g.fillStyle = '#161514'; g.textAlign = 'center'; g.direction = 'rtl'; const [a, z] = b.ar.split('|'); g.font = '132px Amiri'; g.fillText(a, 315, 300); g.fillText(z, 315, 478); g.fillStyle = '#a3231c'; g.beginPath(); g.arc(315, 590, 9, 0, 7); g.fill(); g.lineWidth = 5; g.strokeStyle = '#161514'; g.beginPath(); g.arc(315, 590, 24, 0, 7); g.stroke();
+  g.fillStyle = '#161514'; g.direction = 'ltr'; g.font = '700 54px "Gentium Book Plus"'; g.fillText(b.en, 315, 716, 510); return c;
+}
+let shelved = null; const shelve = () => shelved ??= (async () => { if (!book) return; await Promise.all([document.fonts.load('132px Amiri', 'صحيح'), document.fonts.load('700 54px "Gentium Book Plus"', 'S')]).catch(() => { }); await new Promise(r => (window.requestIdleCallback || setTimeout)(r)); await book.volumes(BOOKS.map(b => ({ ...b, label: title(b) }))); book.flip(ur); })();
+async function toShelf() { const id = ++run; if (view === 'reading') { book?.stop(false); if (book) book.state.dive = book.state.turn = 0; } lay2(false); pages.right.classList.remove('on'); await shelve(); if (id !== run) return; $('#skip').hidden = true; show('home'); lay2(false); const t = book?.shelf(1); await reach('shelf', .74); if (id !== run) return; show('shelf'); await t; }
+function card() { const b = BOOKS[picked], p = $('#pick'); p.querySelector('h3').textContent = ur ? b.ur : b.en; p.querySelector('.ar').textContent = b.ar.replace('|', ' '); p.querySelector('.ar').hidden = ur; $('#num').placeholder = HADITHS.find(h => h.id.startsWith(b.id))?.id.split(':')[1] || '1'; p.querySelector('dl').replaceChildren(...[['by', ur ? b.whoUr : b.who], ['died', ur ? b.diedUr : b.died], ['here', num(b.n)]].flatMap(([k, v]) => [el('dt', '', T(k)), el('dd', '', v)])); }
+async function choose(i) { picked = i; card(); $('#num').value = ''; $('#shelf').classList.add('picked'); const t = book?.pick(i); await reach('pick', .5); if (picked !== i) return; $('#pick').hidden = false; if (lay.side) $('#num').focus({ preventScroll: true }); await t; }
+function unpick(now) { if (picked == null) return; const i = picked; picked = null; $('#pick').hidden = true; $('#shelf').classList.remove('picked'); if (!now) book?.pick(null).then(() => $('#vols').children[i]?.focus({ preventScroll: true })); else if (book) book.state.pick = 0; }
+
+$('#menu').onclick = e => { e.stopPropagation(); $('#nav').classList.add('ruled'); $('#menu').setAttribute('aria-expanded', $('#nav').classList.toggle('on')); }; addEventListener('click', e => { if (e.target.closest?.('#lang')) return; $('#nav').classList.remove('on'); $('#menu').setAttribute('aria-expanded', 'false'); });
+$('#ask').onsubmit = e => { e.preventDefault(); if (!$('#q').value.trim()) $('#q').value = TRIES[tryAt][0]; check($('#q').value); }; $('#q').oninput = e => e.target.classList.toggle('u', isUr(e.target.value));
+$('#more form').onsubmit = e => { e.preventDefault(); if ($('#q2').value.trim()) tell(T('only')); };
+$('#go').onsubmit = e => { e.preventDefault(); const id = BOOKS[picked].id + ':' + (+$('#num').value || ''); if (!HADITHS.some(h => h.id === id)) return tell(T('onlyN')); solo = id; answer(); read(); };
+$('#new').onclick = again; $('#home0').onclick = () => { if (view === 'reading' || view === 'shelf') again(); }; $('#skip').onclick = finish; $('#replay').onclick = () => open(lib?.INTRO || 5); $('#coll').onclick = $('#browse').onclick = $('#tocoll').onclick = toShelf; $('#unpick').onclick = () => unpick();
+$('#how').onclick = () => $('#about').showModal(); $('#lamp').onclick = () => { dim = !dim; light(); };
+all('#lang button').forEach(b => { b.onclick = () => { if ((b.lang === 'ur') !== ur) { ur = !ur; words(); book?.wake(150); } }; b.onkeydown = e => { if (/^Arrow/.test(e.key)) { ur = !ur; words(); book?.wake(150); $('#lang [aria-checked=true]').focus(); e.preventDefault(); } }; });
+addEventListener('keydown', e => { if (view === 'opening' && !['Tab', 'Shift'].includes(e.key)) finish(); else if (view === 'shelf' && e.key === 'Escape') picked != null ? unpick() : again(); }); $('#scene').addEventListener('pointerdown', () => view === 'opening' && finish()); addEventListener('wheel', () => view === 'opening' && finish(), { passive: true });
+$('#q').onfocus = () => book?.hush(); let rs; addEventListener('resize', () => { clearTimeout(rs); rs = setTimeout(() => { measure(book ? book.resize() : plain()); }, 120); });
+
+new MutationObserver(() => { const t = root.dataset.theme; if (t && (t === 'dark') !== dim) { dim = !dim; light(); } }).observe(root, { attributes: true, attributeFilter: ['data-theme'] });
+let lib = null; show('opening'); root.classList.add('wait');
+const plain = () => ({ vw: innerWidth, vh: innerHeight, w: Math.min((innerHeight - 108) * .76, innerWidth - 28), h: innerHeight - 108, left: (innerWidth - Math.min((innerHeight - 108) * .76, innerWidth - 28)) / 2, top: 72, m: { o: .075, g: .075, t: .058, b: .058 }, phone: innerWidth < 640, both: false, side: innerWidth > innerHeight * 1.15 });
+try {
+  lib = await Promise.race([import('./scene.js'), new Promise((_, no) => setTimeout(no, 9000, new Error('slow')))]);
+  book = lib.createScene($('#scene'), { night: dim, still: calm, step: window.STEP, fine: window.FINE }); measure(book.layout); book.onframe(place); words();
+  await Promise.race([book.ready, new Promise(r => setTimeout(r, 6000))]);
+} catch (e) { console.warn('3D is not available, using the flat pages', e); book = null; root.classList.add('flat'); measure(plain()); words(); }
+root.classList.remove('wait'); root.classList.add('lit'); document.fonts.ready.then(arrange); window.proto = { get book() { return book; }, get view() { return view; }, open, check, read, finish, again, toShelf, choose, unpick, shelve };
+let seen = false; try { seen = sessionStorage.getItem('opened'); } catch { }
+if (!window.HOLD) { if (calm || !book) { book?.jump(lib.INTRO); lay2(true); show('home'); shelve(); } else open(seen ? 2.4 : lib.INTRO); }
+</script>
+</body>
+</html>

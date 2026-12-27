@@ -1,5 +1,6 @@
 node_modules/
 .next/
+.next-compare/
 out/
 *.tsbuildinfo
 next-env.d.ts
@@ -11,3 +12,6 @@ playwright-report/
 coverage/
 .DS_Store
 .design-v1.tar.gz
+
+# Pairs of pictures from `pnpm test:compare`, about 80 MB. The table results.md is kept.
+/design/comparison/*/

@@ -1,4 +1,4 @@
-import { answers, ask, BACKEND, expect, newEmail, PASSWORD, signIn, test } from "./setup.ts";
+import { answers, ask, BACKEND, bookIsOpen, expect, fromMenu, newEmail, PASSWORD, signIn, test } from "./setup.ts";
 
 test("every page has the security headers and a new nonce", async ({ page, baseURL, problems }) => {
   const nonces = new Set<string>();
@@ -37,6 +37,7 @@ test.describe("sessions", () => {
     });
     await signIn(page);
     await page.goto("/chat");
+    await bookIsOpen(page);
     await ask(page, "patience");
     await expect(answers(page)).toHaveCount(1, { timeout: 20_000 });
     const visible = await page.evaluate(() => JSON.stringify([document.cookie, { ...localStorage }, { ...sessionStorage }, document.documentElement.outerHTML]));
@@ -72,13 +73,15 @@ test.describe("sessions", () => {
   test("signing out in one tab closes the other and leaves nothing behind", async ({ page, context, text }) => {
     await signIn(page);
     await page.goto("/chat");
+    await bookIsOpen(page);
     await ask(page, "patience");
     await expect(answers(page)).toHaveCount(1, { timeout: 20_000 });
     const second = await context.newPage();
     await second.goto(page.url());
     await expect(answers(second)).toHaveCount(1);
-    await page.getByRole("button", { name: text.nav.menu }).click();
-    await page.getByRole("menuitem", { name: text.nav.signOut }).click();
+    await expect(page.locator(".reading #read")).toBeVisible({ timeout: 20_000 });
+    await (await fromMenu(page, "mine")).click();
+    await page.getByRole("button", { name: text.nav.signOut }).click();
     await expect(page).toHaveURL(/:\d+\/$/);
     await expect(second).toHaveURL(/:\d+\/$/);
     await page.goBack();
@@ -94,7 +97,7 @@ test("after signing in, only addresses of this site are opened", async ({ page }
     await page.goto(`/register?next=${encodeURIComponent(next)}`);
     await page.locator("#email").fill(newEmail());
     await page.locator("#password").fill(PASSWORD);
-    await page.locator("form button[type=submit]").click();
+    await page.locator(".spread button[type=submit]").click();
     await expect(page).toHaveURL(/^http:\/\/localhost:\d+\/chat$/);
   }
 });
@@ -112,6 +115,7 @@ test("another site cannot use the session, and other backend paths stay closed",
 test("tag-like text stays text", async ({ page }) => {
   await signIn(page);
   await page.goto("/chat");
+  await bookIsOpen(page);
   await ask(page, "<script>window.broken = true; alert(1)</script>");
   await expect(answers(page)).toHaveCount(1, { timeout: 20_000 });
   await expect(page.locator("h2[data-question]")).toContainText("<script>window.broken = true; alert(1)</script>");

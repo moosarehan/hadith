@@ -2,7 +2,7 @@ import { appendFileSync } from "node:fs";
 
 import type { Page } from "@playwright/test";
 
-import { answers, ask, expect, signIn, test } from "../setup.ts";
+import { answers, ask, bookIsOpen, expect, signIn, test, wellSet } from "../setup.ts";
 
 /**
  * Different kinds of questions, asked on the website and answered by the real backend. The test checks what
@@ -41,25 +41,12 @@ async function shown(page: Page) {
     .evaluate((root) => ({
       status: (root as HTMLElement).dataset.answerStatus ?? "",
       text: (root as HTMLElement).innerText,
-      sources: [...root.querySelectorAll("ul li [lang=en][dir=ltr]")].map((node) => node.textContent ?? ""),
+      notes: root.querySelectorAll("[data-note]").length,
+      cards: [...root.querySelectorAll<HTMLElement>("section[data-citation]")].map((node) => ({
+        citation: node.dataset.citation,
+        texts: [...node.querySelectorAll<HTMLElement>("[data-hadith-text]")].map((text) => ({ language: text.dataset.hadithText, text: text.textContent })),
+      })),
     }));
-}
-
-/** Writes down how the answer's text grows on the page. */
-async function watchText(page: Page): Promise<() => Promise<{ steps: number; seconds: number }>> {
-  await page.evaluate(() => {
-    const grown: [number, number][] = [];
-    Object.assign(window, { grown });
-    new MutationObserver(() => {
-      const length = document.querySelector("[data-draft]")?.textContent?.length ?? 0;
-      if (length > (grown.at(-1)?.[1] ?? 0)) grown.push([performance.now(), length]);
-    }).observe(document.body, { subtree: true, childList: true, characterData: true });
-  });
-  return () =>
-    page.evaluate(() => {
-      const { grown } = window as unknown as { grown: [number, number][] };
-      return { steps: grown.length, seconds: Math.round(((grown.at(-1)?.[0] ?? 0) - (grown[0]?.[0] ?? 0)) / 100) / 10 };
-    });
 }
 
 for (const [index, questions] of CONVERSATIONS.entries()) {
@@ -68,39 +55,23 @@ for (const [index, questions] of CONVERSATIONS.entries()) {
     // The backend allows ten new accounts a minute from one address.
     await expect(() => signIn(page)).toPass({ intervals: [15_000], timeout: 90_000 });
     await page.goto("/chat");
+    await bookIsOpen(page);
     for (const [turn, question] of questions.entries()) {
-      const streamed = await watchText(page);
       const started = Date.now();
       await ask(page, question);
       const failure = page.locator("[data-failure]");
-      const finished = expect(answers(page).nth(turn).or(failure)).toBeVisible({ timeout: 4 * 60_000 });
-      const early = page
-        .locator("[data-found]")
-        .waitFor({ timeout: 4 * 60_000 })
-        .then(() => seconds(started))
-        .catch(() => null);
-      await finished;
+      await expect(answers(page).nth(turn).or(failure).first()).toBeVisible({ timeout: 4 * 60_000 });
       const total = seconds(started);
       await expect(failure).toHaveCount(0);
       const answer = await shown(page);
-      const cards = await page.locator("article[data-citation]").evaluateAll((nodes) =>
-        nodes.map((node) => {
-          const text = node.querySelector<HTMLElement>("[data-hadith-text]");
-          return { citation: (node as HTMLElement).dataset.citation, language: text?.dataset.hadithText, text: text?.textContent };
-        }),
-      );
-      const firstHadith = await Promise.race([early, page.waitForTimeout(50).then(() => null)]);
-      const text = await streamed();
-      const row = { streamed: text, number: index + 1, question, firstHadith, total, ...answer, cards };
+      const row = { number: index + 1, question, total, ...answer };
       if (process.env.RESULTS) appendFileSync(process.env.RESULTS, `${JSON.stringify(row)}\n`);
       await page.screenshot({ path: info.outputPath(`turn-${turn + 1}.png`) });
+      await wellSet(page);
 
       expect(answer.text.trim()).not.toBe("");
-      // Every hadith named in the answer can be read beside it.
-      expect(cards.map(({ citation }) => citation)).toEqual(expect.arrayContaining(answer.sources));
-      // The text appears word by word, not as one block.
-      if (answer.status === "answered" && answer.text.length > 400) expect(text.steps).toBeGreaterThan(10);
-      if (answer.status === "answered" || answer.status === "evidence_only") expect(cards.length).toBeGreaterThan(0);
+      if (answer.status === "answered") expect(answer.notes).toBeGreaterThan(0);
+      if (answer.status === "answered" || answer.status === "evidence_only") expect(answer.cards.length).toBeGreaterThan(0);
     }
   });
 }

@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hadith Lens: pages that are not in the interactive prototype</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Amiri&family=Anek+Latin:wght@400..700&family=Gentium+Book+Plus:wght@400;700&family=Gulzar&display=swap">
+<link rel="stylesheet" href="design.css">
+<style>
+/* only for this reference sheet */
+body{overflow:auto;background:var(--stone)}.sheet{max-width:1440px;margin:auto}.sheet>h2{font:600 17px/1.4 var(--sans);padding:44px 24px 10px}.sheet>h2 span{font-weight:400}.screen{background:var(--page);position:relative}.stone{background:var(--stone)}
+</style>
+</head>
+<body>
+<div class="sheet">
+
+<h2>1. Conversation <span>(/chat/[id]). Each question is its own leaf. The second one is still being checked.</span></h2>
+<section class="screen" id="s1">
+  <header class="bar"><button class="brand"><span class="mark done"></span>Hadith Lens</button><button>New question</button><button>Your questions</button><button>Collections</button><button>How answers are checked</button><button>Menu</button></header>
+  <div class="thread">
+    <article class="leafgrid" data-turn="Hadith about patience" data-ids="bukhari:1302,bukhari:5645" data-sub="Two hadiths fit this question"></article>
+    <article class="leafgrid" data-turn="What about patience in illness?" data-made=".62" data-sub="Checking which hadiths fit your question">
+      <ol class="stages"><li><span class="mark done"></span>Searched six collections</li><li aria-current="step"><span class="mark"></span>Checking which hadiths fit your question</li><li class="later"><span class="mark"></span>Comparing each note with its hadith</li></ol>
+    </article>
+  </div>
+  <form class="ruled ask-bar"><input placeholder="Ask a follow-up" aria-label="Ask a follow-up"><button type="button" class="go">Stop</button></form>
+</section>
+
+<h2>2. Your questions <span>Opens from the header as a drawer on the start side. Each question keeps the paper it was given.</span></h2>
+<section class="screen stone" style="padding:28px 24px">
+  <aside class="drawer ruled"><h3>Your questions</h3><button class="go">New question</button>
+    <ul><li data-q="Hadith about patience" aria-current="page"><b>Hadith about patience</b><span><button class="link">Rename</button><button class="link">Delete</button></span></li><li data-q="Walidain ke huqooq"><b>Walidain ke huqooq</b></li><li data-q="نماز کی فضیلت" lang="ur" dir="rtl"><b>نماز کی فضیلت</b></li><li data-q="Show Sahih al-Bukhari 1"><b>Show Sahih al-Bukhari 1</b></li></ul></aside>
+</section>
+
+<h2>3. When there is no ordinary answer</h2>
+<section class="screen" style="padding:44px 24px 52px">
+  <div class="cases">
+    <article data-turn="Is there reward in hardship?" data-ids="bukhari:5645" data-plain data-sub="We couldn’t verify an explanation, so here is the hadith that fits."><p class="case">evidence_only</p></article>
+    <div>
+      <article data-turn="Hadith about aeroplanes" data-made=".34" data-sub="No matching hadith found"><p class="case">not_found: the paper is left uncombed</p><p class="say">Try other words, or a reference such as <button class="link">Sahih al-Bukhari 1302</button>.</p></article>
+      <article data-turn="Hadith about marriage" data-made=".34" data-sub="One question first"><p class="case">needs_clarification</p><p class="say big">Do you mean choosing a spouse, or the rights of husband and wife?</p><form class="write"><input aria-label="Your answer" placeholder="Your answer"><button type="button" class="go">Ask</button></form></article>
+      <article class="bare"><p class="case">general: no paper, no frame, no dot</p><h3>Assalamu alaikum</h3><p class="say big">Wa alaikum assalam. What would you like to look up?</p><p class="aside">This answer doesn’t come from the hadith collections.</p></article>
+      <article class="bare"><p class="case">error</p><h3>The checking stopped before it finished</h3><p class="say">Your question is saved. Nothing was answered yet.</p><p><button class="go">Try again</button></p></article>
+    </div>
+  </div>
+</section>
+
+<h2>4. Authenticity <span>Always words plus a square. Never colour alone, never collapsed.</span></h2>
+<section class="screen" style="padding:44px 24px 52px">
+  <div class="cases">
+    <table class="labels"><tbody>
+      <tr><td><i class="g full"></i></td><th>Sahih (by inclusion in the collection)</th><td><code>sahih_by_collection</code></td></tr><tr><td><i class="g full"></i></td><th>Sahih</th><td><code>sahih</code></td></tr><tr><td><i class="g half"></i></td><th>Hasan</th><td><code>hasan</code></td></tr><tr><td><i class="g none"></i></td><th>Weak (da’if)</th><td><code>daif</code></td></tr><tr><td></td><th>Scholars differ on this hadith, each named with their own square</th><td><code>disputed</code></td></tr><tr><td><i class="g no"></i></td><th>Fabricated (mawdu’)</th><td><code>mawdu</code></td></tr><tr><td><i class="g dashed"></i></td><th>No grade available</th><td><code>ungraded</code></td></tr></tbody></table>
+    <div>
+      <section class="had boxed"><p class="warn">Fabricated (mawdu’). Do not attribute this to the Prophet ﷺ</p><h3>[Citation]</h3><p class="ch">[Chapter]</p><p class="ar" lang="ar" dir="rtl">[النص العربي كما يعود من الخادم]</p><p class="tr">[Translation exactly as the API returns it]</p></section>
+      <section class="had boxed"><p class="warn quiet"><i class="g none"></i>Weak (da’if), according to [scholar]</p><h3>[Citation]</h3><p class="ar" lang="ar" dir="rtl">[النص العربي كما يعود من الخادم]</p><p class="tr none">This dataset has no English translation for this hadith.</p></section>
+    </div>
+  </div>
+</section>
+
+<h2>5. Sign in and create an account <span>The flat spread: HTML and one canvas, no 3D code. It is also what / shows when WebGL is missing or slow.</span></h2>
+<section class="screen stone" style="padding:36px 24px 60px">
+  <div class="spread">
+    <div class="leaf"><div class="ruled">
+      <h1>Sign in</h1>
+      <form><label for="e">Email</label><div class="write"><input id="e" type="email" autocomplete="email"></div><label for="p">Password</label><div class="write"><input id="p" type="password" autocomplete="current-password"></div><p class="err" role="alert">That email and password don’t match. Check both and try again.</p><button type="button" class="go wide">Sign in</button></form>
+      <p class="aside">New here? <button class="link">Create an account</button></p></div></div>
+    <div class="lining"><canvas data-art='{"seed":21,"paper":"moss","comb":"nest"}' data-w="1120" data-h="1470"></canvas><div class="ruled tag"><p>Your question is saved</p><b>Hadith about patience</b><p>It will be asked as soon as you sign in.</p></div></div>
+  </div>
+</section>
+
+<h2>6. One hadith <span>(/hadith/[collection]/[citation]). The band is that collection’s own paper.</span></h2>
+<section class="screen" style="padding:44px 24px 60px">
+  <article class="leafgrid" id="one"><div class="frame"></div>
+    <div class="head" style="grid-row:1"><canvas data-art='{"seed":3,"paper":"madder","comb":"nonpareil"}' data-w="1400" data-h="700" data-zoom=".62"></canvas><div class="label ruled"><h2>Sahih Muslim 2564</h2><p>Three hadiths share this number</p></div></div>
+    <nav class="note" style="grid-row:2" aria-label="Hadiths with this number"><a class="link" href="#one" aria-current="true">2564a</a><a class="link" href="#one">2564b</a><a class="link" href="#one">2564c</a></nav>
+    <section class="had" style="grid-row:2"><h3>Sahih Muslim 2564a</h3><p class="ch">[Chapter]</p><p class="ar" lang="ar" dir="rtl">[النص العربي كما يعود من الخادم]</p><div class="seg" dir="ltr" role="radiogroup" aria-label="Translation"><button role="radio" lang="en" aria-checked="true">English</button><button role="radio" lang="ur" aria-checked="false">اردو</button><i></i></div><p class="tr">[Translation exactly as the API returns it]</p><div class="stop"><span class="mark"></span></div></section>
+    <div class="app" style="grid-row:2"><strong><i class="g full"></i>Sahih</strong><span>By inclusion in the collection</span><button class="link">Copy hadith</button></div>
+  </article>
+</section>
+
+<h2>7. Controls</h2>
+<section class="screen" style="padding:36px 24px 52px"><div class="kit">
+  <button class="go">Ask</button><button class="go second">Cancel</button><button class="go danger">Delete</button><button class="link">Browse the six collections</button>
+  <div class="write" style="width:260px"><input value="Hadith about patience" aria-label="Filled"></div><div class="write bad" style="width:260px"><input value="sara@" aria-label="With an error"></div>
+  <span class="mark"></span><span class="mark done"></span><p id="toast">Copied in full, with its reference</p>
+</div></section>
+</div>
+<script type="module">
+import { sheet } from './marble.js'; import { HADITHS, paperFor } from './sample.js';
+const el = (t, c, x) => { const e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e; };
+const paint = (c, o) => sheet({ zoom: .62, w: 1400, h: 700, ...o, into: c });
+document.querySelectorAll('canvas[data-art]').forEach(c => paint(c, { ...JSON.parse(c.dataset.art), w: +c.dataset.w, h: +c.dataset.h, zoom: +(c.dataset.zoom || 1) }));
+document.querySelectorAll('[data-q]').forEach(li => { const c = el('canvas'); sheet({ ...paperFor(li.dataset.q), w: 112, h: 112, zoom: .16, into: c }); li.prepend(c); });
+document.querySelectorAll('[data-turn]').forEach(a => { const d = a.dataset, wide = a.classList.contains('leafgrid'), rest = [...a.children], frame = el('div', 'frame'), head = el('div', 'head'), c = el('canvas'), l = el('div', 'label ruled'); a.classList.add('turn');
+  paint(c, { ...paperFor(d.turn), made: +(d.made || 1) }); l.append(el('h2', '', d.turn), el('p', '', d.sub)); head.append(c, l); head.style.gridRow = 1; a.querySelector('.stages')?.style.setProperty('grid-row', 2); a.prepend(...rest.filter(e => e.className === 'case'), ...(wide || d.ids ? [frame] : []), head);
+  (d.ids || '').split(',').filter(Boolean).forEach((id, i, all) => { const h = HADITHS.find(h => h.id === id), s = el('section', 'had seen'), ar = el('p', 'ar'), tr = el('p', 'tr'), [x, y] = h.key.ar, [p, q] = h.key.en, plain = 'plain' in d, stop = el('div', 'stop'); ar.lang = 'ar'; ar.dir = 'rtl';
+    const b = el('b'); b.append(plain ? h.ar.slice(x, y) : el('span', 'key', h.ar.slice(x, y))); ar.append(h.ar.slice(0, x), b, h.ar.slice(y)); tr.append(h.en.slice(0, p), plain ? h.en.slice(p, q) : el('span', 'key', h.en.slice(p, q)), h.en.slice(q)); stop.append(el('span', 'mark' + (plain ? '' : ' done')));
+    s.append(el('h3', '', h.cite), el('p', 'ch', h.chapter), ar, tr, stop); if (wide) { const n = el('div', 'note lined'), app = el('div', 'app'), st = el('strong'); n.append(el('p', '', h.say)); st.append(el('i', 'g full'), 'Sahih'); app.append(st, el('span', '', 'By inclusion in the collection'), el('button', 'link', 'Copy hadith')); for (const e of [n, s, app]) e.style.gridRow = i + 2; a.append(n, s, app); } else a.append(s); }); });
+</script>
+</body>
+</html>

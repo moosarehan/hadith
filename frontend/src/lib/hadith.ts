@@ -3,27 +3,28 @@ import type { HadithLanguage } from "@/lib/preferences";
 
 const FIELDS = { ar: "text_ar", en: "text_en", ur: "text_ur" } as const;
 
-export const HADITH_LANGUAGES = ["ar", "en", "ur"] as const satisfies readonly HadithLanguage[];
-
 /** The text exactly as the API sent it, or null when the dataset has none. */
 export const textIn = (hadith: Hadith, language: HadithLanguage): string | null => hadith[FIELDS[language]] || null;
 
-export interface CopyLabels {
-  authenticity: string;
-  authenticityLabel: string;
-  grades: string;
+/**
+ * The chain of narrators, the quoted words and what follows them. The three parts together are the
+ * text, character for character. Without a pair of quotation marks everything counts as the words.
+ */
+export function splitArabic(text: string): readonly [chain: string, words: string, rest: string] {
+  const marks = [...text.matchAll(/["«»]/g)].map(({ index }) => index);
+  const [first, last] = [marks[0], marks.at(-1)];
+  if (first === undefined || last === undefined || first === last) return ["", text, ""];
+  return [text.slice(0, first), text.slice(first, last + 1), text.slice(last + 1)];
 }
 
 /**
- * What "Copy" puts on the clipboard: the complete text, then its citation, authenticity, warnings
- * and grades. When the chosen language is missing, every language that exists is copied.
+ * What "Copy hadith" puts on the clipboard: the citation, the complete Arabic, the translation that
+ * is being read, then the authenticity with its warnings and grades. When that translation is
+ * missing, the other one is copied.
  */
-export function copyText(hadith: Hadith, language: HadithLanguage, labels: CopyLabels): string {
-  const chosen = textIn(hadith, language);
-  const texts = chosen ? [chosen] : HADITH_LANGUAGES.map((code) => textIn(hadith, code)).filter((text) => text !== null);
-  const facts = [hadith.citation, `${labels.authenticityLabel}: ${labels.authenticity}`, ...hadith.notices];
-  if (hadith.grades.length > 0) {
-    facts.push(`${labels.grades}: ${hadith.grades.map(({ scholar, grade }) => `${scholar}: ${grade}`).join("; ")}`);
-  }
-  return [...texts, facts.join("\n")].join("\n\n");
+export function copyText(hadith: Hadith, language: "en" | "ur", authenticity: string): string {
+  const translation = textIn(hadith, language) ?? textIn(hadith, language === "en" ? "ur" : "en");
+  const grades = hadith.grades.map(({ scholar, grade }) => `${scholar}: ${grade}`).join("; ");
+  const facts = [authenticity, ...hadith.notices, grades].filter((line) => line !== "").join("\n");
+  return [hadith.citation, textIn(hadith, "ar"), translation, facts].filter((part) => part !== null).join("\n\n");
 }

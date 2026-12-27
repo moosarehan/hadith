@@ -1,15 +1,14 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { create } from "zustand";
 
-import { api, ApiError, keys } from "@/lib/api/client";
+import { api, ApiError, keys, loadChecks } from "@/lib/api/client";
 import { isSignedOut } from "@/lib/api/errors";
 import type { Answer, ConversationDetail, Hadith } from "@/lib/api/types";
 import { reportSession } from "@/lib/auth/sessionEvents";
+import { stageFor, START, type Stage, type StatusText } from "@/lib/chat/progress";
 import { turnsFrom } from "@/lib/chat/turns";
 import { keepQuestion } from "@/lib/pendingQuestion";
-import { parseAnswerEvent } from "@/lib/sse/events";
 import { readEvents } from "@/lib/sse/parser";
-import { stageFor, type StarState, type StatusText } from "@/scene/starStates";
 
 export type StreamPhase = "running" | "stopped" | "failed" | "done";
 
@@ -19,6 +18,8 @@ export interface Stream {
   phase: StreamPhase;
   /** The backend's own word for what it is doing. */
   status: string | null;
+  /** What that word means for the page. */
+  stage: Stage;
   /** The checked explanation while it arrives, one text for each statement. */
   draft: readonly string[];
   hadiths: readonly Hadith[];
@@ -38,7 +39,7 @@ export const useStreams = create<StreamStore>(() => ({ streams: {} }));
 const controllers = new Map<string, AbortController>();
 
 const start = (question: string): Stream => ({
-  question, phase: "running", status: null, draft: [], hadiths: [], notices: [], answer: null, error: null, retryAt: 0,
+  question, phase: "running", status: null, stage: START, draft: [], hadiths: [], notices: [], answer: null, error: null, retryAt: 0,
 });
 
 const put = (id: string, stream: Stream) => useStreams.setState(({ streams }) => ({ streams: { ...streams, [id]: stream } }));
@@ -108,6 +109,7 @@ export async function ask(client: QueryClient, id: string, question: string): Pr
 }
 
 async function follow(id: string, question: string, signal: AbortSignal, painter: ReturnType<typeof createPainter>): Promise<Answer> {
+  const { parseAnswerEvent } = await loadChecks();
   const response = await api.ask(id, question, signal);
   if (!response.body) throw new ApiError(0, "dropped");
   try {
@@ -117,8 +119,9 @@ async function follow(id: string, question: string, signal: AbortSignal, painter
       if (event.type === "done") return event.answer;
       if (event.type === "error") throw new ApiError(200, event.code);
       if (event.type === "status") {
+        const next = { status: event.status, stage: stageFor(event.status, painter.current.stage) };
         // A new search starts the explanation again.
-        painter.change(event.status === "searching again" ? { status: event.status, draft: [] } : { status: event.status });
+        painter.change(event.status === "searching again" ? { ...next, draft: [] } : next);
       } else if (event.type === "token") {
         const draft = [...painter.current.draft];
         while (draft.length <= event.statement) draft.push("");
@@ -175,14 +178,14 @@ export function forgetAllStreams() {
   useStreams.setState({ streams: {} });
 }
 
-/** The star and the words for a stream. Only real events change them, never a timer. */
-export function progressOf(stream: Stream | undefined): { star: StarState; text: StatusText | null } {
-  if (!stream || stream.phase === "stopped") return { star: "rest", text: null };
-  if (stream.phase === "failed") return { star: "error", text: null };
-  if (stream.phase === "done") {
-    return stream.answer?.status === "not_found" ? { star: "notFound", text: "notFound" } : { star: "done", text: "done" };
-  }
-  // The backend sends the text only once it is finished and checked.
-  if (stream.draft.some((text) => text.trim() !== "")) return { star: "verifying", text: "answering" };
-  return stageFor(stream.status);
+/** What a stream has reached. Only real events change it, never a timer. */
+export function progressOf(stream: Stream | undefined): { text: StatusText | null; step: Stage["step"]; made: number } {
+  if (!stream || stream.phase === "stopped" || stream.phase === "failed") return { text: null, step: stream?.stage.step ?? 0, made: stream?.stage.made ?? 0 };
+  if (stream.phase === "running") return stream.stage;
+  // The paper is only finished for an answer that stands on hadiths.
+  const complete = stream.answer?.status === "answered" || stream.answer?.status === "evidence_only";
+  return { text: stream.answer?.status === "not_found" ? "notFound" : "done", step: complete ? 3 : stream.stage.step, made: complete ? 1 : MADE_WITHOUT_ANSWER };
 }
+
+/** Where the paper stays when nothing was found, or when the backend asks back. */
+export const MADE_WITHOUT_ANSWER = 0.34;

@@ -3,13 +3,15 @@ import { describe, expect, it } from "vitest";
 import { allowedPath } from "@/lib/api/routes";
 import { safeReturnPath } from "@/lib/auth/returnPath";
 import { cleanQuestion, countCharacters, titleFrom } from "@/lib/chat/question";
+import { stageFor, START } from "@/lib/chat/progress";
+import { rowsOf } from "@/lib/chat/rows";
 import { turnsFrom } from "@/lib/chat/turns";
 import { hadithPath, parseHadithNumber } from "@/lib/collections";
 import { readEnv } from "@/lib/env";
 import { detectLanguage } from "@/lib/i18n/script";
 import { contentSecurityPolicy } from "@/lib/security/csp";
-import { createStarTargets, OPEN_PLACE, starTargets } from "@/scene/starMotion";
-import { stageFor } from "@/scene/starStates";
+import { splitArabic } from "@/lib/hadith";
+import { paperFor } from "@/scene/papers";
 import { answerFor } from "@tests/fixtures/backend";
 
 describe("return path after signing in", () => {
@@ -103,36 +105,48 @@ describe("content security policy", () => {
   });
 });
 
-describe("working star", () => {
+describe("progress of a question", () => {
   it.each([
-    ["searching", "searching", "searching"], ["searching again", "searching", "searching"], ["checking hadiths", "checking", "checking"],
-    ["verifying", "verifying", "verifying"], ["understanding", "rest", "reading"], ["writing", "checking", "writing"],
-    ["a new stage", "rest", "unknown"], ["toString", "rest", "unknown"], [null, "rest", "unknown"],
-  ])("shows %s as %s", (status, star, text) => expect(stageFor(status)).toEqual({ star, text }));
+    ["understanding", "reading", 0, 0], ["searching", "searching", 1, 0.34], ["searching again", "searching", 1, 0.34],
+    ["checking hadiths", "checking", 2, 0.72], ["writing", "writing", 2, 0.72], ["verifying", "verifying", 3, 1],
+  ])("%s", (status, text, step, made) => expect(stageFor(status)).toEqual({ text, step, made }));
 
-  const at = (state: Parameters<typeof starTargets>[1], seconds: number) => {
-    const { lift, spread, centreTurn, light } = starTargets(createStarTargets(), state, seconds);
-    return { lift: [...lift], spread: [...spread], centreTurn, light };
-  };
-  it("lifts and spreads the eight outer pieces while searching, for as long as it takes", () => {
-    const pose = at("searching", 0);
-    expect(pose.spread.slice(0, 8).every((value) => value > 0)).toBe(true);
-    expect(pose.spread[8]).toBe(0);
-    expect(at("searching", 300)).toEqual(pose);
+  it("a word nobody knows leaves the paper as it is", () => {
+    expect(stageFor("a new stage")).toEqual(START);
+    expect(stageFor("toString", stageFor("checking hadiths"))).toEqual({ text: "unknown", step: 2, made: 0.72 });
   });
-  it("brings them back one by one while checking, and then waits", () => {
-    const away = [0, 0.5, 1, 5].map((seconds) => at("checking", seconds).lift.filter((value) => value > 0).length);
-    expect(away[0]).toBe(8);
-    expect(away[3]).toBe(0);
-    expect(away).toEqual([...away].sort((a, b) => b - a));
-    expect(at("checking", 5)).toEqual(at("checking", 300));
+});
+
+describe("rows of an answer", () => {
+  const ids = (rows: ReturnType<typeof rowsOf>["rows"]) => rows.map(({ hadith }) => hadith.hadith_id);
+  it("follow the order of the citations, with each note beside its first hadith", () => {
+    const { rows, loose } = rowsOf(answerFor("patience"));
+    expect(ids(rows)).toEqual(["internal:bukhari:1", "internal:abudawud:1", "internal:ibnmajah:3"]);
+    expect(rows.map(({ notes }) => notes.map(({ index }) => index))).toEqual([[0], [1], []]);
+    expect(rows[1]?.notes[0]?.rows).toEqual([1, 2]);
+    expect(loose).toEqual([]);
   });
-  it("turns the centre by 45 degrees while verifying", () => expect(at("verifying", 1).centreTurn).toBeCloseTo(Math.PI / 4));
-  it("lets the light pass once when done", () => {
-    expect(at("done", 0.4).light).toBeGreaterThan(0);
-    expect(at("done", 2).light).toBe(-1);
+  it("never lose a hadith or a statement, also when a citation is unknown", () => {
+    const answer = answerFor("patience");
+    const [first] = answer.answer;
+    const { rows, loose } = rowsOf({ ...answer, answer: [{ text: "[LOOSE]", citations: ["internal:nowhere:1"] }, { text: first?.text ?? "", citations: ["internal:ibnmajah:3", "internal:ibnmajah:3"] }] });
+    expect(ids(rows)).toEqual(["internal:ibnmajah:3", "internal:bukhari:1", "internal:abudawud:1"]);
+    expect(rows.map(({ cited }) => cited)).toEqual([true, false, false]);
+    expect(rows[0]?.notes[0]?.rows).toEqual([0]);
+    expect(loose).toEqual(["[LOOSE]"]);
   });
-  it("leaves exactly one place open when nothing was found", () => {
-    expect(at("notFound", 1).spread.flatMap((value, index) => (value > 0 ? [index] : []))).toEqual([OPEN_PLACE]);
+});
+
+describe("Arabic text", () => {
+  it.each(["a \"b\" c", "a «b» c «d» e", "no marks", "one \" mark", "", "\"all\"", " \u200f«نص»  "])("%j is only divided, never changed", (text) => {
+    expect(splitArabic(text).join("")).toBe(text);
+  });
+  it("sets the quoted words apart from the chain", () => expect(splitArabic("chain \"words\" rest")).toEqual(["chain ", "\"words\"", " rest"]));
+});
+
+describe("the paper of a question", () => {
+  it("is always the same for the same question", () => {
+    expect(paperFor("Hadith about patience")).toEqual(paperFor("Hadith about patience"));
+    expect(paperFor("Hadith about patience")).not.toEqual(paperFor("Hadith about prayer"));
   });
 });
