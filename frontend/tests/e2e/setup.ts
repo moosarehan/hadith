@@ -45,6 +45,37 @@ export async function signIn(page: Page): Promise<void> {
   expect(status).toBe(201);
 }
 
+/** Waits until the pages of the book are there. Before that the opening may still be playing. */
+export const bookIsOpen = (page: Page) => expect(page.locator("html.lit:not(.opening) #left.on")).toBeVisible({ timeout: 20_000 });
+
+/** The text of every answer has the width the design gives it, and all leaves lie below each other. */
+export async function wellSet(page: Page) {
+  const narrow = await page.locator("[data-turn] .had:visible, [data-turn] .head:visible").evaluateAll((elements) =>
+    elements.flatMap((element) => {
+      const { x, width } = element.getBoundingClientRect();
+      const middle = Math.abs(x + width / 2 - innerWidth / 2) / innerWidth;
+      return width < Math.min(innerWidth * 0.55, 480) || middle > 0.2 ? [`${element.className} ${Math.round(width)} wide at ${Math.round(x)}`] : [];
+    }),
+  );
+  expect(narrow, "text without room").toEqual([]);
+  // The frame goes around every hadith with its grades. The closing words stand below it.
+  const cut = await page.locator("[data-turn]:has(> .frame):has(.had):visible").evaluateAll((turns) =>
+    turns.flatMap((turn) => {
+      const end = (selector: string) => Math.max(...[...turn.querySelectorAll(selector)].map((element) => element.getBoundingClientRect().bottom));
+      const [frame, text, made] = [end(":scope > .frame"), Math.max(end(".had"), end(".app")), turn.querySelector(":scope > .made")?.getBoundingClientRect().top];
+      return frame < text - 3 || (made !== undefined && made < frame) ? [`frame ends at ${Math.round(frame)}, text at ${Math.round(text)}, closing words begin at ${Math.round(made ?? 0)}`] : [];
+    }),
+  );
+  expect(cut, "frame that does not fit").toEqual([]);
+}
+
+/** A button of the top line. On a phone it waits behind "Menu". */
+export async function fromMenu(page: Page, id: "mine" | "how" | "lamp" | "lang" | "coll") {
+  const button = page.locator(`#${id}`);
+  if (!(await button.isVisible())) await page.locator("#menu:visible, .fold > button:visible").first().click();
+  return button;
+}
+
 export async function ask(page: Page, question: string): Promise<void> {
   await page.locator("#question").fill(question);
   await page.locator("#question").press("Enter");
