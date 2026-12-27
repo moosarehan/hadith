@@ -1,21 +1,18 @@
 import { QueryClientProvider, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useEffect } from "react";
 import { http, HttpResponse } from "msw";
 import { setupServer } from "msw/node";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AppProviders, createQueryClient } from "@/components/app/AppProviders";
-import { ChatShell } from "@/components/chat/ChatShell";
-import { NewChat } from "@/components/chat/NewChat";
-import { QuestionBar } from "@/components/chat/QuestionBar";
+import { FollowUp } from "@/components/chat/FollowUp";
 import { Thread } from "@/components/chat/Thread";
 import { keys } from "@/lib/api/client";
 import { reportSession } from "@/lib/auth/sessionEvents";
-import { forgetAllStreams, useStreams } from "@/lib/chat/streams";
-import { keepQuestion, takeQuestion } from "@/lib/pendingQuestion";
-import { useScene } from "@/scene/sceneStore";
+import { forgetAllStreams, progressOf, useStreams } from "@/lib/chat/streams";
+import { takeQuestion } from "@/lib/pendingQuestion";
 import { createBackend, type FakeBackend } from "@tests/fixtures/backend";
 import { EXACT, HADITHS } from "@tests/fixtures/hadiths";
 import { renderApp } from "@tests/render";
@@ -23,14 +20,13 @@ import en from "@messages/en.json";
 import ur from "@messages/ur.json";
 
 const router = { push: vi.fn(), replace: vi.fn(), refresh: vi.fn(), prefetch: vi.fn() };
-let params: { id?: string } = {};
-vi.mock("next/navigation", () => ({ useRouter: () => router, useParams: () => params, usePathname: () => `/chat/${params.id ?? ""}` }));
+let id: string;
+vi.mock("next/navigation", () => ({ useRouter: () => router, usePathname: () => `/chat/${id}` }));
 
 const API = `${window.location.origin}/api`;
 const server = setupServer();
 let backend: FakeBackend;
 let client: QueryClient;
-let id: string;
 
 function useBackend(stepMs: number) {
   backend = createBackend({ base: API, stepMs, alwaysUser: "reader@example.com" });
@@ -39,7 +35,6 @@ function useBackend(stepMs: number) {
 async function newConversation() {
   const created = await fetch(`${API}/conversations`, { method: "POST", body: JSON.stringify({ title: "[FIXTURE TITLE]" }) });
   id = ((await created.json()) as { id: string }).id;
-  params = { id };
 }
 
 beforeAll(() => server.listen({ onUnhandledFrame: "error" }));
@@ -59,99 +54,105 @@ afterAll(() => server.close());
 const thread = (locale: "en" | "ur" = "en") =>
   renderApp(
     <QueryClientProvider client={client}>
-      <ChatShell>
-        <Thread id={id} />
-      </ChatShell>
+      <Thread id={id} />
     </QueryClientProvider>,
     { locale },
   );
 
-const field = () => screen.getByRole("textbox", { name: en.chat.questionLabel });
+const field = (text = en) => screen.findByRole("textbox", { name: text.book.followUp });
 async function ask(question: string) {
-  await userEvent.type(field(), `${question}{Enter}`);
+  await userEvent.type(await field(), `${question}{Enter}`);
 }
-const answered = (status: string) => waitFor(() => expect(document.querySelector(`[data-answer-status="${status}"]`)).not.toBeNull(), { timeout: 4000 });
-
-/** The sources stand beside the answer on wide screens only. */
-function wideScreen() {
-  const spy = vi.spyOn(window, "matchMedia").mockImplementation((media) => ({ matches: /min-width/.test(media), media, addEventListener: () => {}, removeEventListener: () => {} }) as unknown as MediaQueryList);
-  onTestFinished(() => spy.mockRestore());
+const leaf = (status: string) => document.querySelector<HTMLElement>(`[data-answer-status="${status}"]`);
+async function answered(status: string): Promise<HTMLElement> {
+  await waitFor(() => expect(leaf(status)).not.toBeNull(), { timeout: 4000 });
+  return leaf(status) as HTMLElement;
 }
+const card = (citation: string) => screen.getByRole("region", { name: citation });
 
 describe("every kind of answer", () => {
-  it("answered: statements, small links with authenticity, notices and sources", async () => {
+  it("answered: each explanation stands beside the first hadith it rests on", async () => {
     thread();
     await ask("patience");
-    await answered("answered");
-    expect(screen.getByText("[FIXTURE STATEMENT TWO]")).toBeVisible();
+    const page = await answered("answered");
+    expect(page.querySelector(".label p")).toHaveTextContent("Three hadiths fit this question");
+    const rows = [...page.querySelectorAll<HTMLElement>("[data-row]")];
+    expect(rows.map((row) => row.querySelector("[data-citation]")?.getAttribute("data-citation"))).toEqual([HADITHS.sahihByCollection, HADITHS.sahih, HADITHS.daif].map(({ citation }) => citation));
+    const second = within(rows[1] as HTMLElement).getByRole("button", { name: "[FIXTURE STATEMENT TWO]" });
+    expect(second).toHaveAccessibleDescription(expect.stringContaining(HADITHS.sahih.citation));
+    // One line of red ink for every citation: one of the first statement, two of the second.
+    expect(page.querySelectorAll("svg path").length).toBeGreaterThanOrEqual(3);
     expect(screen.getByText("[FIXTURE NOTICE: NOT A RULING]")).toBeVisible();
-    expect(screen.getAllByRole("button", { name: `Open Sunan Ibn Majah 3, ${en.authenticity.daif}` }).length).toBeGreaterThan(0);
-    // Without a click, the weak hadith already carries its warning in words.
-    expect(within(screen.getByRole("list", { name: en.answer.sourcesUsed })).getByText(en.authenticity.daif)).toBeVisible();
+    expect(screen.getByText(en.book.made)).toBeVisible();
     expect(document.body.textContent).not.toContain("internal:");
+  });
+
+  it("shows every hadith in full, exactly as the API sent it, without a click", async () => {
+    thread();
+    await ask("every grade");
+    await answered("answered");
+    const exact = card(EXACT.citation);
+    expect(exact.querySelector("[data-hadith-text=ar]")?.textContent).toBe(EXACT.text_ar);
+    expect(exact.querySelector("[data-hadith-text=en]")?.textContent).toBe(EXACT.text_en);
+    for (const { citation, text_en } of Object.values(HADITHS)) expect(card(citation).querySelector("[data-hadith-text=en]")?.textContent).toBe(text_en);
+    expect(document.querySelector("details, [data-hadith-text][hidden]")).toBeNull();
+  });
+
+  it("says every authenticity in words, and warns before a weak or fabricated hadith", async () => {
+    thread();
+    await ask("every grade");
+    const page = await answered("answered");
+    for (const label of [en.book.sahih, en.book.hasan, en.book.daif, en.book.differ, en.book.mawdu, en.book.ungraded]) expect(within(page).getAllByText(label).length).toBeGreaterThan(0);
+    expect(card(HADITHS.mawdu.citation).textContent?.startsWith(en.book.mawduWarning)).toBe(true);
+    expect(card(HADITHS.daif.citation).textContent?.startsWith("Weak (da’if), according to [FIXTURE SCHOLAR B]")).toBe(true);
   });
 
   it("keeps further hadiths behind a button", async () => {
     thread();
     await ask("patience");
     await answered("answered");
-    expect(screen.queryByRole("list", { name: en.answer.sourcesOther })).toBeNull();
+    expect(screen.queryByRole("region", { name: EXACT.citation })).toBeNull();
     const button = screen.getByRole("button", { name: "Show 1 more hadith" });
     await userEvent.click(button);
     expect(button).toHaveAttribute("aria-expanded", "true");
-    expect(within(screen.getByRole("list", { name: en.answer.sourcesOther })).getAllByRole("button")).toHaveLength(1);
+    expect(card(EXACT.citation).querySelector("[data-hadith-text=en]")?.textContent).toBe(EXACT.text_en);
+    // Nothing explains it, so its circle stays empty.
+    expect(card(EXACT.citation).querySelector(".mark.done")).toBeNull();
+    expect(card(HADITHS.sahih.citation).querySelector(".mark.done")).not.toBeNull();
   });
 
-  it("shows every authenticity in words without a click", async () => {
-    thread();
-    await ask("every grade");
-    await answered("answered");
-    const list = within(screen.getByRole("list", { name: en.answer.sourcesUsed }));
-    for (const label of Object.values(en.authenticity)) expect(list.getAllByText(label).length).toBeGreaterThan(0);
-  });
-
-  it("evidence_only: says that there is no verified explanation, and lists the hadiths", async () => {
+  it("evidence_only: the backend's own words say why, and no explanation is shown", async () => {
     thread();
     await ask("evidence");
-    await answered("evidence_only");
-    // The backend's notice says it. The page does not say the same thing twice.
-    expect(screen.getByText("[FIXTURE NOTICE: ONLY HADITHS]")).toBeVisible();
-    expect(screen.queryByText(en.answer.evidenceOnly)).toBeNull();
-    expect(screen.queryByRole("list", { name: en.answer.sourcesUsed })).toBeNull();
-    expect(screen.getByRole("list", { name: en.answer.found })).toBeVisible();
+    const page = await answered("evidence_only");
+    expect(screen.getAllByText("[FIXTURE NOTICE: ONLY HADITHS]")).toHaveLength(1);
+    expect(page.querySelector("[data-note]")).toBeNull();
+    expect(page.querySelector(".mark.done")).toBeNull();
+    expect(within(page).getAllByRole("region")).toHaveLength(2);
+    expect(screen.queryByText(en.book.made)).toBeNull();
   });
 
-  it("not_found: hadiths of an earlier answer are not left standing as its sources", async () => {
-    wideScreen();
-    thread();
-    await ask("patience");
-    await answered("answered");
-    expect(screen.queryByText(en.hadith.sourcesEmpty)).toBeNull();
-    await ask("not found");
-    await answered("not_found");
-    expect(await screen.findByText(en.hadith.sourcesEmpty)).toBeInTheDocument();
-  });
-
-  it("not_found: says so once, suggests what to do and fills no gap", async () => {
+  it("not_found: says so once, fills no gap and offers a reference to try", async () => {
     thread();
     await ask("not found");
-    await answered("not_found");
-    expect(screen.getByText(en.status.notFound)).toBeVisible();
-    expect(screen.queryByText(en.answer.notFound)).toBeNull();
-    expect(screen.getByText(en.answer.notFoundHelp)).toBeVisible();
+    const page = await answered("not_found");
     // The backend sends this sentence as the answer and as a notice.
     expect(screen.getAllByText("[FIXTURE BACKEND REPLY: NOTHING FOUND]")).toHaveLength(1);
-    expect(screen.queryByRole("list", { name: en.answer.sourcesUsed })).toBeNull();
-    expect(useScene.getState().star).toBe("notFound");
+    expect(page.querySelector("[data-citation]")).toBeNull();
+    await userEvent.click(within(page).getByRole("button", { name: en.book.exampleReference }));
+    await waitFor(() => expect(backend.log.asked).toEqual(["not found", en.book.exampleReference]));
   });
 
-  it("needs_clarification: shows the question and puts the cursor in the field", async () => {
+  it("needs_clarification: asks back and sends the reply as the next question", async () => {
     thread();
     await ask("clarify");
-    act(() => field().blur());
     await answered("needs_clarification");
     expect(screen.getByText("[FIXTURE BACKEND QUESTION]")).toBeVisible();
-    await waitFor(() => expect(field()).toHaveFocus());
+    await userEvent.type(screen.getByRole("textbox", { name: en.book.yourAnswer }), "patience{Enter}");
+    await answered("answered");
+    expect(backend.log.asked).toEqual(["clarify", "patience"]);
+    // The earlier question cannot be answered a second time.
+    expect(screen.queryByRole("textbox", { name: en.book.yourAnswer })).toBeNull();
   });
 
   it("general: says that it does not come from the collections", async () => {
@@ -159,22 +160,25 @@ describe("every kind of answer", () => {
     await ask("general");
     await answered("general");
     expect(screen.getByText("[FIXTURE GENERAL ANSWER]")).toBeVisible();
-    expect(screen.getByText(en.answer.general)).toBeVisible();
+    expect(screen.getByText(en.book.general)).toBeVisible();
   });
 
-  it("speaks Urdu in the Urdu interface", async () => {
+  it("speaks Urdu in the Urdu interface, and shows the Urdu translation", async () => {
     thread("ur");
-    await userEvent.type(screen.getByRole("textbox", { name: ur.chat.questionLabel }), "evidence{Enter}");
-    await answered("evidence_only");
-    expect(screen.getByRole("list", { name: ur.answer.found })).toBeVisible();
-    expect(screen.getAllByText(ur.authenticity.daif).length).toBeGreaterThan(0);
+    await userEvent.type(await field(ur), "patience{Enter}");
+    await answered("answered");
+    expect(screen.getAllByText(ur.book.daif).length).toBeGreaterThan(0);
+    const weak = card(HADITHS.daif.citation);
+    expect(weak.querySelector("[data-hadith-text=ur]")?.textContent).toBe(HADITHS.daif.text_ur);
+    expect(weak.querySelector("[data-hadith-text=ur]")).toHaveAttribute("dir", "rtl");
+    expect(weak.querySelector("[data-hadith-text=en]")).toBeNull();
   });
 
   it("shows tag-like text as text, in the question, the title and the answer", async () => {
     const evil = "<script>alert(1)</script>";
     await fetch(`${API}/conversations/${id}`, { method: "PATCH", body: JSON.stringify({ title: evil }) });
     thread();
-    await userEvent.click(field());
+    await userEvent.click(await field());
     await userEvent.paste(evil);
     await userEvent.keyboard("{Enter}");
     await answered("answered");
@@ -183,36 +187,47 @@ describe("every kind of answer", () => {
     await waitFor(() => expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(evil));
     expect(document.querySelector("script, img")).toBeNull();
   });
+
+  it("puts a follow-up on its own leaf below the first answer", async () => {
+    thread();
+    await ask("patience");
+    await answered("answered");
+    await ask("general");
+    await answered("general");
+    expect([...document.querySelectorAll("[data-turn]")].map((turn) => turn.getAttribute("data-answer-status"))).toEqual(["answered", "general"]);
+    expect(await field()).toHaveValue("");
+  });
 });
 
-describe("the working star", () => {
+describe("the three stages", () => {
   // Changes are painted once per frame, so here every stage lasts longer than a frame.
   beforeEach(async () => {
     useBackend(40);
     await newConversation();
   });
 
-  function recordStar() {
+  function record() {
     const seen: string[] = [];
-    const stop = useScene.subscribe((now, before) => {
-      if (now.star !== before.star) seen.push(now.star);
+    const stop = useStreams.subscribe(({ streams }) => {
+      const { text, step, made } = progressOf(streams[id]);
+      const now = `${text} ${step} ${made}`;
+      if (text !== null && seen.at(-1) !== now) seen.push(now);
     });
     return { seen, stop };
   }
 
-  it("follows the events of the backend, back to searching when it searches again", async () => {
+  it("follow the events of the backend, back to searching when it searches again", async () => {
     thread();
-    const { seen, stop } = recordStar();
+    const { seen, stop } = record();
     await ask("retry search");
     await answered("answered");
-    await waitFor(() => expect(seen.at(-1)).toBe("done"));
     stop();
-    expect(seen).toEqual(["searching", "checking", "searching", "checking", "verifying", "done"]);
+    expect(seen).toEqual(["unknown 0 0", "reading 0 0", "searching 1 0.34", "checking 2 0.72", "searching 1 0.34", "checking 2 0.72", "writing 2 0.72", "verifying 3 1", "done 3 1"]);
   });
 
-  it("says what is happening in a polite live region, also for a stage it does not know", async () => {
+  it("are said in a polite live region, also a stage the page does not know", async () => {
     thread();
-    const live = document.querySelector<HTMLElement>("p[data-status]");
+    const live = document.querySelector<HTMLElement>("[data-announce]");
     expect(live).toHaveAttribute("role", "status");
     const words = new Set<string>();
     const observer = new MutationObserver(() => words.add(live?.textContent ?? ""));
@@ -220,8 +235,17 @@ describe("the working star", () => {
     await ask("unknown status");
     await answered("answered");
     observer.disconnect();
-    for (const text of [en.status.searching, en.status.unknown, en.status.checking, en.status.verifying]) expect(words).toContain(text);
+    for (const text of [en.book.searching, en.status.unknown, en.book.checking, en.book.comparing]) expect(words).toContain(text);
     expect(live?.isConnected).toBe(true);
+  });
+
+  it("carry a dot only when they are done", async () => {
+    thread();
+    await ask("slow slow");
+    const list = await screen.findByRole("list");
+    await waitFor(() => expect(list.querySelector("[aria-current=step]")).toHaveTextContent(en.book.checking), { timeout: 4000 });
+    const marks = [...list.querySelectorAll("li")].map((stage) => stage.querySelector(".mark.done") !== null);
+    expect(marks).toEqual([true, false, false]);
   });
 });
 
@@ -237,18 +261,19 @@ describe("when something goes wrong", () => {
     await answered("answered");
   });
 
-  it.each([["busy", en.errors.busy], ["quota", en.errors.quota], ["unavailable", en.errors.unavailable], ["fail", en.errors.generic]])("%s: explains it and keeps the question", async (question, message) => {
+  it.each([["busy", en.errors.busy], ["quota", en.errors.quota], ["unavailable", en.errors.unavailable], ["fail", en.book.failedBody]])("%s: explains it and keeps the question", async (question, message) => {
     thread();
     await ask(question);
-    expect(await screen.findByRole("alert")).toHaveTextContent(message);
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(en.book.failed);
+    expect(alert).toHaveTextContent(message);
     expect(screen.getByRole("heading", { level: 2, name: new RegExp(`You asked:\\s*${question}`) })).toBeVisible();
-    expect(useScene.getState().star).toBe("error");
   });
 
   it("asks again after a dropped connection only when there is no answer yet", async () => {
     thread();
     await ask("drop this");
-    expect(await screen.findByRole("alert")).toHaveTextContent(en.errors.dropped);
+    expect(await screen.findByRole("alert")).toHaveTextContent(en.book.failedBody);
     expect(backend.log.asked).toHaveLength(1);
     await userEvent.click(screen.getByRole("button", { name: en.common.tryAgain }));
     await answered("answered");
@@ -285,48 +310,12 @@ describe("when something goes wrong", () => {
   });
 });
 
-describe("sources beside the answer", () => {
-  beforeEach(() => {
-    wideScreen();
-  });
-
-  it("opens and marks the chosen hadith, with its text exactly as the API sent it", async () => {
-    thread();
-    await ask("every grade");
-    await answered("answered");
-    await userEvent.click(screen.getAllByRole("button", { name: /^Open Sahih Muslim 8a,/ })[0] as HTMLElement);
-    const card = screen.getByRole("article", { name: EXACT.citation });
-    expect(card).toHaveAttribute("data-highlighted", "true");
-    expect(card).toHaveFocus();
-    expect(card.querySelector("[data-hadith-text]")?.textContent).toBe(EXACT.text_en);
-    await userEvent.click(screen.getByRole("radio", { name: en.hadith.arabic }));
-    expect(card.querySelector("[data-hadith-text]")?.textContent).toBe(EXACT.text_ar);
-    await userEvent.keyboard("{Escape}");
-    const disputed = screen.getByRole("article", { name: HADITHS.disputed.citation });
-    await userEvent.click(screen.getByRole("radio", { name: en.hadith.urdu }));
-    expect(disputed).toHaveTextContent(en.hadith.missingUrdu);
-    expect(disputed).toHaveTextContent("[FIXTURE SCHOLAR B]");
-  });
-});
-
 describe("conversations and session", () => {
-  it("starts a conversation named after the first question", async () => {
-    params = {};
-    renderApp(<QueryClientProvider client={client}><NewChat /></QueryClientProvider>);
-    await userEvent.click(screen.getByRole("button", { name: en.chat.exampleTwo }));
-    await waitFor(() => expect(router.push).toHaveBeenCalledTimes(1));
-    const list = (await (await fetch(`${API}/conversations`)).json()) as { items: { title: string }[] };
-    expect(list.items.map(({ title }) => title)).toContain(en.chat.exampleTwo);
-    expect(backend.log.asked).toEqual([en.chat.exampleTwo]);
-  });
-
-  it("asks a question from the start page exactly once", async () => {
-    params = {};
-    keepQuestion("patience");
-    renderApp(<QueryClientProvider client={client}><NewChat /></QueryClientProvider>);
-    await waitFor(() => expect(router.push).toHaveBeenCalledTimes(1));
-    expect(backend.log.asked).toEqual(["patience"]);
-    expect(takeQuestion()).toBeNull();
+  it("says plainly that a conversation does not exist", async () => {
+    id = crypto.randomUUID();
+    thread();
+    expect(await screen.findByRole("alert")).toHaveTextContent(en.chat.conversationMissing);
+    expect(screen.queryByRole("textbox")).toBeNull();
   });
 
   it("keeps the question for after signing in when the session has ended", async () => {
@@ -356,52 +345,33 @@ describe("conversations and session", () => {
   });
 });
 
-describe("question field", () => {
-  function bar(props: Partial<Parameters<typeof QuestionBar>[0]> = {}) {
+describe("follow-up field", () => {
+  function bar(running = false) {
     const onAsk = vi.fn();
     const onStop = vi.fn();
-    renderApp(<QuestionBar placeholder="" running={false} onAsk={onAsk} onStop={onStop} {...props} />);
+    renderApp(<FollowUp many running={running} covered={false} onAsk={onAsk} onStop={onStop} />);
     return { onAsk, onStop };
   }
 
-  it("sends with Enter and starts a new line with Shift and Enter", async () => {
+  it("sends with Enter, once, and nothing when it is empty", async () => {
     const { onAsk } = bar();
-    await userEvent.type(field(), "one{Shift>}{Enter}{/Shift}two{Enter}");
-    expect(onAsk).toHaveBeenCalledExactlyOnceWith("one\ntwo");
-    expect(field()).toHaveValue("");
+    await userEvent.type(await field(), "   {Enter}");
+    expect(onAsk).not.toHaveBeenCalled();
+    await userEvent.type(await field(), " one {Enter}");
+    expect(onAsk).toHaveBeenCalledExactlyOnceWith("one");
+    expect(await field()).toHaveValue("");
   });
 
-  it("does not send while a word is being composed", () => {
-    const { onAsk } = bar();
-    fireEvent.change(field(), { target: { value: "سوال" } });
-    fireEvent.keyDown(field(), { key: "Enter", isComposing: true });
-    fireEvent.keyDown(field(), { key: "Enter", keyCode: 229 });
-    expect(onAsk).not.toHaveBeenCalled();
-    fireEvent.keyDown(field(), { key: "Enter" });
-    expect(onAsk).toHaveBeenCalledOnce();
-  });
-
-  it("mentions the limit only near the end and never sends too much", () => {
-    const { onAsk } = bar();
-    const type = (length: number) => fireEvent.change(field(), { target: { value: "a".repeat(length) } });
-    type(3000);
-    expect(screen.queryByText(/left|too long/)).toBeNull();
-    type(3990);
-    expect(screen.getByText("10 characters left")).toBeVisible();
-    type(4001);
-    expect(screen.getByText("1 character too long")).toBeVisible();
-    fireEvent.keyDown(field(), { key: "Enter" });
-    expect(onAsk).not.toHaveBeenCalled();
-    type(4000);
-    fireEvent.keyDown(field(), { key: "Enter" });
-    expect(onAsk).toHaveBeenCalledOnce();
+  it("cannot hold more than the backend accepts", async () => {
+    bar();
+    expect(await field()).toHaveAttribute("maxlength", "4000");
   });
 
   it("offers Stop while an answer is on its way, and Enter does nothing", async () => {
-    const { onAsk, onStop } = bar({ running: true });
-    await userEvent.type(field(), "next{Enter}");
+    const { onAsk, onStop } = bar(true);
+    await userEvent.type(await field(), "next{Enter}");
     expect(onAsk).not.toHaveBeenCalled();
-    expect(field()).toHaveValue("next");
+    expect(await field()).toHaveValue("next");
     await userEvent.click(screen.getByRole("button", { name: en.chat.stop }));
     expect(onStop).toHaveBeenCalledOnce();
   });
