@@ -44,10 +44,12 @@ def metrics(ranked: list[str], relevant: list[str]) -> tuple[float, float]:
 
 async def evaluate_search(retriever: HybridRetriever, questions: list[dict], k: int) -> None:
     results: dict[str, list[tuple[float, float]]] = {}
+    found: list[float] = []
     filters = SearchFilters(JUDGED)
     semantic_down = False
     for question in questions:
-        queries = SearchQueries(**{lang: text or None for lang, text in question["queries"].items()})
+        texts = question["queries"]
+        queries = SearchQueries(texts["en"], texts["ur"], asked=(texts.get("ar") or "",))
         keyword = await retriever.keyword_lists(queries, filters)
         rankings = {"keyword only": keyword}
         semantic = None if semantic_down else await retriever.semantic_lists(queries, filters)
@@ -60,6 +62,9 @@ async def evaluate_search(retriever: HybridRetriever, questions: list[dict], k: 
             if name == "hybrid":
                 reranked = await retriever.rerank(queries.en, ranked[:30])
                 results.setdefault("hybrid + reranker", []).append(metrics(reranked, question["relevant"]))
+        relevant = set(question["relevant"])
+        candidates = (await retriever.search(queries, filters)).hadith_ids
+        found.append(len(relevant.intersection(candidates)) / len(relevant))
     print(f"{len(questions)} questions\n{'setup':<20}Recall@10   MRR")
     for name in ("keyword only", "semantic only", "hybrid", "hybrid + reranker"):
         rows = results.get(name, [])
@@ -67,6 +72,7 @@ async def evaluate_search(retriever: HybridRetriever, questions: list[dict], k: 
             print(f"{name:<20}not measured: semantic search is unavailable")
             continue
         print(f"{name:<20}{sum(r for r, _ in rows) / len(rows):.3f}       {sum(m for _, m in rows) / len(rows):.3f}")
+    print(f"all that the app hands to the grader: {sum(found) / len(found):.3f} of the expected hadiths are in it")
 
 
 async def evaluate_answers(chat: ChatService, questions: list[dict]) -> None:
