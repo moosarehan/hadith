@@ -13,6 +13,7 @@ from qdrant_client.http.exceptions import ApiException
 from app.config import Settings
 from app.db.hadith_store import HadithStore
 from app.errors import AppError
+from app.notices import source_rank
 from app.retrieval.embeddings import Embedder
 from app.retrieval.filters import SearchFilters, SearchQueries
 from app.retrieval.fusion import diversify, group_near_duplicates, reciprocal_rank_fusion
@@ -71,9 +72,14 @@ class HybridRetriever:
         candidates = list(dict.fromkeys(first + fused))[: self._settings.rerank_candidates]
         ranked = await self.rerank(queries.en, candidates)
         ordered = (await self._varied(ranked))[: self._settings.retrieval_top_k]
+        # Of the same report only one is shown first, and that may be from Tirmidhi although Bukhari has it
+        # too. Both are kept, since a similar report can still say something else.
+        better = await asyncio.to_thread(self._better_sources, list(dict.fromkeys(ranked + other)))
+        ordered = _with_better(ordered, better)
         # The main search keeps its places, so the extra searches can only add to it.
         extra = await self._varied(ordered + [i for i in other if i not in ordered])
-        added = [i for i in extra if i not in ordered][: self._settings.retrieval_more]
+        size = self._settings.retrieval_top_k + self._settings.retrieval_more
+        added = [i for i in _with_better(extra, better) if i not in ordered][: max(size - len(ordered), 0)]
         ended = time.perf_counter()
         logger.info("search found=%.2fs ordered=%.2fs", found - started, ended - found)
         return RetrievalResult(ordered + added, semantic is not None, tuple(added))
@@ -81,6 +87,15 @@ class HybridRetriever:
     async def _varied(self, ranked: list[str]) -> list[str]:
         texts = await asyncio.to_thread(self._store.comparison_texts, ranked)
         return diversify(ranked, group_near_duplicates(texts, self._settings.near_duplicate_threshold))
+
+    def _better_sources(self, found: list[str]) -> dict[str, str]:
+        """For a report from a weaker source the same report from the best one: Bukhari for Tirmidhi."""
+        groups = group_near_duplicates(
+            self._store.comparison_texts(found), self._settings.near_duplicate_threshold
+        )
+        rank = {h.hadith_id: source_rank(h) for h in self._store.get_many(found)}
+        best = {i: min(group, key=rank.__getitem__) for group in groups for i in group}
+        return {i: other for i, other in best.items() if rank[other] < rank[i]}
 
     async def other_sides(self, queries: SearchQueries, filters: SearchFilters) -> list[str]:
         """The best hadith of every extra search, then every second best, and so on."""
@@ -96,7 +111,8 @@ class HybridRetriever:
             lists = [keyword.pop(0) for _ in search]
             lists += [semantic.pop(0) for _ in search] if semantic else []
             fused = reciprocal_rank_fusion(lists, self._settings.rrf_k)
-            rankings.append([i for i, _ in fused[: self._settings.retrieval_more]])
+            ranked = [i for i, _ in fused[: self._settings.retrieval_more]]
+            rankings += [ranked[::2], ranked[1::2]] if queries.twice(search) else [ranked]
         turns = zip_longest(*rankings)
         return list(dict.fromkeys(i for turn in turns for i in turn if i is not None))
 
@@ -156,3 +172,7 @@ class HybridRetriever:
         for (hadith_id, _), score in zip(chunks, scores, strict=True):
             best[hadith_id] = max(score, best.get(hadith_id, float("-inf")))
         return sorted(hadith_ids, key=lambda i: -best.get(i, float("-inf")))
+
+
+def _with_better(hadith_ids: list[str], better: dict[str, str]) -> list[str]:
+    return list(dict.fromkeys(j for i in hadith_ids for j in (i, better.get(i)) if j))
