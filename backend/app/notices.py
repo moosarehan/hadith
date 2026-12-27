@@ -42,6 +42,27 @@ MESSAGES: dict[str, dict[str, str]] = {
         "hi": "आपका मतलब कौन सी हदीस से है? कृपया हवाला या विषय बताएं।",
         "ar": "أي حديث تقصد؟ يرجى ذكر مرجعه أو موضوعه.",
     },
+    "no_such_hadith": {
+        "en": "That answer showed {count} hadiths. Please choose a number from 1 to {count}.",
+        "ur": "اس جواب میں {count} احادیث دکھائی گئی تھیں۔ براہِ کرم 1 سے {count} تک کوئی نمبر بتائیں۔",
+        "roman_ur": "Us jawab mein {count} ahadith dikhayi gayi thin. Barah-e-karam 1 se {count} tak koi number batayein.",
+        "hi": "उस जवाब में {count} हदीसें दिखाई गई थीं। कृपया 1 से {count} तक कोई नंबर बताएं।",
+        "ar": "عُرض في ذلك الجواب {count} من الأحاديث. يرجى اختيار رقم من 1 إلى {count}.",
+    },
+    "no_such_question": {
+        "en": "You have asked {count} questions in this conversation so far. Which one do you mean?",
+        "ur": "آپ نے اس گفتگو میں اب تک {count} سوال پوچھے ہیں۔ آپ کی مراد کون سا سوال ہے؟",
+        "roman_ur": "Aap ne is guftagu mein ab tak {count} sawal pooche hain. Aap ki murad kaunsa sawal hai?",
+        "hi": "आपने इस बातचीत में अब तक {count} सवाल पूछे हैं। आपका मतलब कौन सा सवाल है?",
+        "ar": "عدد أسئلتك في هذه المحادثة حتى الآن {count}. أي سؤال تقصد؟",
+    },
+    "no_hadiths_there": {
+        "en": "No hadiths were shown for that question.",
+        "ur": "اس سوال کے جواب میں کوئی حدیث نہیں دکھائی گئی تھی۔",
+        "roman_ur": "Us sawal ke jawab mein koi hadith nahi dikhayi gayi thi.",
+        "hi": "उस सवाल के जवाब में कोई हदीस नहीं दिखाई गई थी।",
+        "ar": "لم تُعرض أحاديث في جواب ذلك السؤال.",
+    },
     "only_weak": {
         "en": "Note: this answer rests only on weak, disputed or ungraded reports.",
         "ur": "نوٹ: یہ جواب صرف ضعیف، اختلافی یا بغیر درجہ والی روایات پر مبنی ہے۔",
