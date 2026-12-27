@@ -110,6 +110,9 @@ class BestHadiths(BaseModel):
     also: list[int] = Field(
         default_factory=list, description="they answer a side of it", json_schema_extra=_AT_MOST
     )
+    other_subject: list[int] = Field(
+        default_factory=list, description="all that are left: they are about something else", json_schema_extra=_AT_MOST
+    )
 
 
 class RewrittenQueries(BaseModel):
@@ -129,6 +132,9 @@ class RewrittenQueries(BaseModel):
     )
 
 
+MOST_STEPS = 9  # of a long story
+
+
 class Statement(BaseModel):
     text: str = Field(min_length=1)
     hadith_ids: list[str] = Field(min_length=1)
@@ -140,16 +146,68 @@ class Draft(BaseModel):
     statements: list[Statement]
 
 
+class HardWord(BaseModel):
+    word: str = Field(description="as it stands in the statements")
+    meaning: str = Field(description="what it means, in 3 to 12 easy words of the answer language")
+
+
 class Explanation(Draft):
     """The first two fields make the model take the hadith apart before it writes. Nobody else reads them."""
 
-    model_config = ConfigDict(json_schema_extra={"required": ["parts", "hard_words", "statements"]})
+    model_config = ConfigDict(json_schema_extra={"required": ["parts", "pictures", "statements", "hard_words"]})
 
     parts: str = Field(
         "", description="what the hadith says, part by part in its order, in short English: '1. ... 2. ...'"
     )
-    hard_words: str = Field(
-        "", description="words of the hadith that a child of twelve may not know, as 'word = plain meaning; ...'"
+    pictures: str = Field(
+        "",
+        description="comparisons, gestures and figures of speech of the hadith,"
+        " as 'picture = what it tells the reader; ...', in English",
+    )
+    statements: list[Statement]
+    # Told to explain words in passing, the model listed them and then forgot them. So code puts them in.
+    hard_words: list[HardWord] = Field(default_factory=list, json_schema_extra={"maxItems": 2})
+
+
+class Step(BaseModel):
+    model_config = ConfigDict(json_schema_extra={"required": ["scene", "hadith_id", "text"]})
+
+    scene: int = Field(description="the number of the scene that it tells")
+    hadith_id: str
+    text: str = Field(min_length=1, description="this scene in the answer language, in one or two short easy sentences")
+
+
+class LongExplanation(BaseModel):
+    """The explanation of a long story. Only the opening and the steps are read.
+
+    A model that writes at once tells every scene of the beginning and presses the end into one sentence. So it
+    first goes through the whole hadith and then chooses among numbers, which also tell the right order.
+    """
+
+    model_config = ConfigDict(json_schema_extra={"required": [
+        "scenes", "opening", "needed_of_the_beginning", "needed_of_the_middle", "needed_of_the_end", "steps",
+    ]})
+
+    scenes: list[str] = Field(
+        default_factory=list, json_schema_extra={"maxItems": 30},
+        description="all scenes from the first to the very last one, in the order of the hadith, each as"
+        " '<number>. <4 to 14 English words>'",
+    )
+    opening: str = Field(
+        min_length=1, description="one short sentence in the answer language: what the whole story is about"
+    )
+    # Asked for one list, the model takes the first numbers or, told to begin at the end, the last ones.
+    needed_of_the_beginning: list[int] = Field(
+        default_factory=list, json_schema_extra={"maxItems": 2}, description="numbers of scenes: how it goes on after the opening"
+    )
+    needed_of_the_middle: list[int] = Field(
+        default_factory=list, json_schema_extra={"maxItems": 3}, description="what changes something"
+    )
+    needed_of_the_end: list[int] = Field(
+        default_factory=list, json_schema_extra={"maxItems": 3}, description="how it ends, the last scene among them"
+    )
+    steps: list[Step] = Field(
+        json_schema_extra={"maxItems": MOST_STEPS + 2}, description="one step for each needed scene"
     )
 
 
