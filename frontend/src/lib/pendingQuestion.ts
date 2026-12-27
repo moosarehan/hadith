@@ -28,6 +28,8 @@ export function keepQuestion(question: string, conversation: string | null = nul
   }
 }
 
+export const keptQuestion = () => read()?.question ?? null;
+
 export const hasKeptQuestion = () => read() !== null;
 
 export function dropQuestion() {
