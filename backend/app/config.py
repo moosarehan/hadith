@@ -71,7 +71,7 @@ class Settings(BaseSettings):
     rerank_candidates: int = Field(30, ge=1, le=512)
     retrieval_top_k: int = Field(10, ge=1)
     # Hadiths that only the searches for the topic and its other sides found, added to the ones above.
-    retrieval_more: int = Field(36, ge=0)
+    retrieval_more: int = Field(38, ge=0)
     # Graded in one request. Some short requests at once are faster than one long one.
     grading_batch: int = Field(12, ge=1)
     near_duplicate_threshold: float = Field(0.2, gt=0, le=1)
