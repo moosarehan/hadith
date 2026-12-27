@@ -40,14 +40,14 @@ LONGEST_REST = 480.0
 SHORT_PATIENCE = 6.0
 # The main model writes clearly better Urdu, so for the text itself it is worth a longer wait.
 WRITER_PATIENCE = 14.0
-WRITING = ("generate", "explain", "translate", "repair")
+WRITING = ("generate", "explain", "explain_long", "translate", "repair")
 QUICK_TIMEOUT = 45.0  # for a task that would reason but may not
 # Without reasoning an answer takes seconds, but NVIDIA sometimes never sends it. After this wait the
 # same request is sent a second time, and whichever answers first is used. Nine of ten answers to the short
 # tasks are there by then, so the second request is rare.
 SECOND_REQUEST_AFTER = {
     "contextualize": 6.0, "route": 6.0, "general_answer": 6.0, "rewrite_query": 6.0,
-    "grade_documents": 6.0, "choose_hadiths": 3.0, "own_words": 4.0, "generate": 8.0, "explain": 8.0, "translate": 8.0, "repair": 8.0,
+    "grade_documents": 6.0, "choose_hadiths": 3.0, "own_words": 4.0, "generate": 8.0, "explain": 8.0, "explain_long": 12.0, "translate": 8.0, "repair": 8.0,
 }  # fmt: skip
 LONGEST_WAIT = 12.0
 # Sometimes a model answers neither of the two. For everything but the text itself the next model is then asked
@@ -77,6 +77,7 @@ TASKS = {
     "own_words": Task(False, 15, 400),
     "generate": Task(True, 120, 8000),
     "explain": Task(True, 120, 8000),
+    "explain_long": Task(True, 120, 8000),
     "translate": Task(True, 120, 8000),
     "repair": Task(True, 120, 8000),
     "verify": Task(True, 120, 8000, budget=250),
