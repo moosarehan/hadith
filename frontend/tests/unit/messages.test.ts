@@ -26,7 +26,5 @@ it("uses the same values in both languages", () => {
 
 it("is really written in Urdu, except for text that is the same in every language", () => {
   const same = [...english].filter(([key, text]) => urdu.get(key) === text).map(([key]) => key);
-  expect(same).toEqual([
-    "settings.english", "settings.urdu", "chat.exampleOne", "chat.exampleTwo", "chat.exampleThree", "chat.exampleFour", "hadith.gradeBy",
-  ]);
+  expect(same).toEqual([]);
 });
