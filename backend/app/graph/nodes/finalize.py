@@ -5,7 +5,7 @@ import uuid
 
 from langchain_core.messages import AIMessage
 
-from app.graph.state import ChatState, GraphDeps
+from app.graph.state import ChatState, GraphDeps, is_ruling
 from app.notices import FABRICATED, has_fabricated, message, rests_only_on_weak
 
 
@@ -17,7 +17,7 @@ async def finalize(state: ChatState, deps: GraphDeps) -> dict:
     keys = list(state["notices"])
     if "related_only" in keys and answer:
         answer.insert(0, {"text": message("related_only", language), "hadith_ids": []})
-    if state["route"] == "fatwa":
+    if is_ruling(state):
         keys.append("not_a_ruling")
     # A strong hadith that is shown but never cited does not support the answer.
     cited = {hadith_id for statement in answer for hadith_id in statement["hadith_ids"]}
@@ -35,12 +35,13 @@ async def finalize(state: ChatState, deps: GraphDeps) -> dict:
         "evidence_ids": state["evidence_ids"],
         "more_ids": state["more_ids"],
         "notices": notices,
+        "notice_keys": keys,
+        # Later turns count the hadiths of this conversation from these fields (app/graph/memory.py).
+        "follow_up": state["follow_up"],
+        "question_number": state["question_number"],
     }
     lines = [
         " ".join([s["text"], *(f"[{labels[i]}]" for i in s["hadith_ids"])]) for s in answer
     ] or [f"[{label}]" for label in labels.values()]
     reply = AIMessage("\n".join(lines), id=str(uuid.uuid4()), additional_kwargs={"payload": payload})
-    update: dict = {"messages": [reply], "answer": answer}
-    if hadiths:
-        update["last_hadith_ids"] = state["evidence_ids"]
-    return update
+    return {"messages": [reply], "answer": answer}
