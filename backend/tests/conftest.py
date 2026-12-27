@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 
 from app.corpus.loader import SCHEMA, WORD_LIST_SCHEMA, insert_record, join_records
+from app.corpus.pointers import mark_pointers
 from app.corpus.word_list import build_word_list
 from app.db.hadith_store import HadithStore
 
@@ -73,6 +74,7 @@ def build_corpus(path: Path) -> None:
         for record in join_records(book, editions_for(book)):
             insert_record(db, record)
     build_word_list(db)
+    mark_pointers(db)
     db.commit()
     db.close()
 
