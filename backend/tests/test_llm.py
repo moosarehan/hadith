@@ -94,11 +94,12 @@ async def test_a_model_that_refuses_gives_way_after_a_few_seconds():
     await ask(llm)
     assert [call[0] for call in transport.calls] == ["main"] * 3 + ["backup"] * 2  # and rests a while
     assert 0 < sum(clock.slept) <= 6
-    transport = ScriptedTransport(*[ProviderFailure(429)] * 8)
+    transport = ScriptedTransport(*[ProviderFailure(429)] * 12)
     llm = LlmClient(transport, RateLimiter(1000, clock, clock.sleep), ModelChoice("main", "backup"))
     with pytest.raises(ProviderQuotaError):
         await ask(llm)
-    assert [call[0] for call in transport.calls] == ["main"] * 3 + ["backup"] * 5  # nobody else is left
+    # Nobody else is left, so both are asked once more, the first one longest.
+    assert [call[0] for call in transport.calls] == ["main"] * 3 + ["backup"] * 4 + ["main"] * 5
 
 
 async def test_a_model_that_only_refused_is_asked_again_before_giving_up():
@@ -127,11 +128,32 @@ async def test_a_model_that_refuses_again_rests_longer_each_time(monkeypatch):
 
 async def test_another_model_may_do_a_task_first():
     llm, transport = client(GOOD, GOOD, ProviderFailure(429), ProviderFailure(429), ProviderFailure(429), GOOD)
-    llm.choice = ModelChoice("main", "", by_task={"grade_documents": "small"})
+    llm.choice = ModelChoice("main", "", by_task={"grade_documents": ("small",)})
     await ask(llm, "grade_documents")
     await ask(llm, "generate")
     await ask(llm, "grade_documents")
     assert [call[0] for call in transport.calls] == ["small", "main", "small", "small", "small", "main"]
+
+
+async def test_a_check_goes_to_the_next_model_at_the_first_refusal():
+    clock = FakeClock()
+    transport = ScriptedTransport(ProviderFailure(429), GOOD)
+    choice = ModelChoice("main", "backup", by_task={"verify": ("checker", "second")})
+    llm = LlmClient(transport, RateLimiter(1000, clock, clock.sleep), choice)
+    await ask(llm, "verify")
+    assert [call[0] for call in transport.calls] == ["checker", "second"] and sum(clock.slept) == 0
+
+
+async def test_a_checking_model_helps_with_everything_but_the_text_itself():
+    choice = ModelChoice("main", "", by_task={"verify": ("checker",)})
+    clock = FakeClock()
+    transport = ScriptedTransport(*[ProviderFailure(429)] * 3, GOOD)
+    await ask(LlmClient(transport, RateLimiter(1000, clock, clock.sleep), choice), "route")
+    assert [call[0] for call in transport.calls] == ["main"] * 3 + ["checker"]
+    transport = ScriptedTransport(*[ProviderFailure(429)] * 20)
+    with pytest.raises(ProviderQuotaError):
+        await ask(LlmClient(transport, RateLimiter(1000, clock, clock.sleep), choice), "explain")
+    assert {call[0] for call in transport.calls} == {"main"}
 
 
 async def test_method_falls_through_and_is_remembered():
@@ -168,6 +190,42 @@ async def test_a_stalled_call_is_raced_by_a_second_one():
     assert await first_answer(slow, fails, 0.01) == "first"  # a failed second call is no harm
     with pytest.raises(ProviderFailure):
         await first_answer(fails, answers, 1)  # with_retries decides about real failures
+    started = []
+
+    async def third_time():
+        started.append(1)
+        return await (hangs() if len(started) == 1 else answers())
+
+    assert await first_answer(hangs, third_time, 0.01, more=2) == "second" and len(started) == 2
+
+
+async def test_when_a_model_hangs_the_next_one_is_asked_too_but_not_for_the_text(monkeypatch):
+    monkeypatch.setattr(provider, "OTHER_MODEL_AFTER", 0.05)
+    asked = []
+
+    class Hanging:
+        async def complete(self, model, messages, task, options):
+            asked.append(model)
+            await asyncio.sleep(0.3 if model == "main" else 0)
+            return AIMessage(GOOD)
+
+    llm = LlmClient(Hanging(), RateLimiter(1000), ModelChoice("main", "backup"))
+    for task, models in (("route", ["main", "backup"]), ("verify", ["main", "backup"]), ("generate", ["main"])):
+        asked.clear()
+        await ask(llm, task)
+        assert asked == models
+
+    class RefusesThenHangs(Hanging):
+        async def complete(self, model, messages, task, options):
+            if model == "checker":
+                asked.append(model)
+                raise ProviderFailure(429)
+            return await super().complete(model, messages, task, options)
+
+    asked.clear()
+    choice = ModelChoice("last", "", by_task={"verify": ("checker", "main")})
+    await ask(LlmClient(RefusesThenHangs(), RateLimiter(1000), choice), "verify")
+    assert asked == ["checker", "main", "last"]  # not "main" once more
 
 
 async def test_slow_timeouts_are_not_retried_and_then_fail_fast():
@@ -296,13 +354,13 @@ def test_both_disqualified():
 
 def test_load_choice(tmp_path):
     path = tmp_path / "model_selection.json"
-    no_others = {"llm_grading_model": "", "llm_checking_model": ""}
+    no_others = {"llm_grading_model": "", "llm_checking_model": []}
     auto = Settings(_env_file=None, model_selection_path=path, llm_model="auto", **no_others)
     assert load_choice(auto).problem
     path.write_text(json.dumps({"winner": "w", "fallback": "f", "methods": {"w": "tool"}}), encoding="utf-8")
     assert load_choice(auto) == ModelChoice("w", "f", {"w": "tool"})
-    explicit = Settings(_env_file=None, model_selection_path=path, llm_model="mine", **no_others | {"llm_checking_model": "strict"})
-    assert load_choice(explicit).primary == "mine" and load_choice(explicit).by_task == {"verify": "strict"}
+    explicit = Settings(_env_file=None, model_selection_path=path, llm_model="mine", **no_others | {"llm_checking_model": "strict, second"})
+    assert load_choice(explicit).primary == "mine" and load_choice(explicit).by_task == {"verify": ("strict", "second")}
 
 
 @pytest.mark.parametrize(
