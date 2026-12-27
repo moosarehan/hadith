@@ -8,6 +8,7 @@ from app.corpus.citations import parse_references
 from app.corpus.normalize import normalize
 from app.db.hadith_store import Hadith
 from app.graph.compare import compare
+from app.graph.evidence import gesture
 from app.graph.nodes.generate import about
 from app.graph.state import ChatState, GraphDeps, is_ruling
 from app.language import LANGUAGE_NAMES, foreign_words, written_language
@@ -22,6 +23,28 @@ _GRADING = re.compile(
     r"|حسن\s*صحیح|حسن\s*صحيح|(?:حدیث|روایت|سند)\s+(?:ضعیف|صحیح|حسن)\s+ہے|हसन\s*सही",
     re.IGNORECASE,
 )
+
+# A slip of the writer that the checking model reads over, because it knows what is meant.
+_REVELATION_TO_ALLAH = re.compile(
+    r"(?<!رسول )(?<!رسولِ )(?<!نبی )(?<!خلیل )(?<!کلیم )(?<!روح )\b(?:اللہ|الله|خدا)(?:\s+(?:تعالیٰ|تعالی|پاک))?\s+(?:پر|کو)\s+(?:یہ\s+|ایک\s+)?(?:وحی|آیت|آیات|قرآن)\b"
+    r"|(?<!रसूल )(?<!नबी )(?<!ख़लील )(?<!कलीम )(?<!रूह )अल्लाह(?:\s+(?:तआला|ताला|पाक))?\s+(?:पर|को)\s+(?:यह\s+|एक\s+)?(?:वह्य|वह़्य|वही|आयत|क़ुरआन|कुरआन|क़ुरान|कुरान)"
+    r"|\b(?:revelation|verses?|ayah|qur'?an)\s+(?:came|was\s+sent|were\s+sent|was\s+revealed|were\s+revealed)"
+    r"(?:\s+down)?\s+(?:to|upon|on)\s+(?:Allah|God)\b(?!['’]s)",
+    re.IGNORECASE,
+)
+
+# "Whether it is true of him or not, it is backbiting": the writer likes to throw two cases together.
+_EITHER_WAY = re.compile(
+    r"\b(?:چاہے|خواہ)\b[^۔]{0,80}?\bیا\b[^۔]{0,20}?\b(?:نہ|نہیں)\b|\bہو یا (?:نہ|نہیں) ہو\b"
+    r"|चाहे [^।]{0,80}? या [^।]{0,20}?(?:न|ना|नहीं)(?!\w)|हो या (?:न|ना|नहीं) हो"
+    r"|\bwhether\b[^.]{0,80}?\bor not\b",
+    re.IGNORECASE,
+)
+_SAYS_EITHER_WAY = re.compile(
+    r"\b(?:whether|even if|even though|although|either|no matter)\b|چاہے|خواہ|اگرچہ", re.IGNORECASE
+)
+
+_SISTERS = re.compile(r"\bبہن|\bsisters?\b|बहन|बहिन|\bأخت|\bاخت", re.IGNORECASE)
 
 
 def _words(text: str, lang: str) -> list[str]:
@@ -71,6 +94,19 @@ def check_statement(
         found.append("It contains a reference that was not supplied.")
     if _GRADING.search(text):
         found.append("It judges authenticity. Remove that remark.")
+    if _REVELATION_TO_ALLAH.search(text):
+        found.append("It says that a revelation came to Allah. It comes from Allah to the Prophet ﷺ.")
+    own = [h for h in hadiths if h.hadith_id in cited]
+    if _EITHER_WAY.search(text) and not any(_SAYS_EITHER_WAY.search(f"{h.text_en} {h.text_ur}") for h in own):
+        found.append(
+            'It says "whether ... or not", but the hadith does not. If the hadith has two cases, tell what holds'
+            " in each of them: if ..., it is this; if not, it is that."
+        )
+    if _SISTERS.search(text) and any("اختان" in normalize(h.text_ar or "", "ar") and gesture(h) for h in own):
+        found.append(
+            "It speaks of sisters, but these are two fingers held together. Leave the sisters out and say that"
+            " they will be very close to each other."
+        )
     if foreign := foreign_words(text, language, allowed=question):
         found.append(f"It mixes scripts: {', '.join(foreign)}. Use {LANGUAGE_NAMES[language]} only.")
     if copied := next(filter(None, (_copied_words(text, h) for h in hadiths)), ""):
