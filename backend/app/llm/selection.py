@@ -50,7 +50,7 @@ class ModelChoice:
     fallback: str
     methods: dict[str, str] = field(default_factory=dict)
     problem: str | None = None
-    by_task: dict[str, str] = field(default_factory=dict)  # tasks that another model does first
+    by_task: dict[str, tuple[str, ...]] = field(default_factory=dict)  # tasks that others do first
 
 
 def load_choice(settings: Settings) -> ModelChoice:
@@ -64,5 +64,6 @@ def load_choice(settings: Settings) -> ModelChoice:
         choice = ModelChoice(saved["winner"], saved["fallback"], saved.get("methods", {}))
     else:
         choice = ModelChoice(others[0], others[1], problem="model selection has not been run")
-    by_task = {"grade_documents": settings.llm_grading_model, "verify": settings.llm_checking_model}
-    return replace(choice, by_task={task: model for task, model in by_task.items() if model})
+    by_task = {"grade_documents": [settings.llm_grading_model], "verify": settings.llm_checking_model}
+    named = {task: tuple(filter(None, models)) for task, models in by_task.items()}
+    return replace(choice, by_task={task: models for task, models in named.items() if models})
