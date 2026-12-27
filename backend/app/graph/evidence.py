@@ -14,11 +14,16 @@ def refine_evidence(
     max_evidence: int,
     word_budget: int,
     other_ids: Collection[str] = (),
+    weak_ids: Collection[str] = (),
 ) -> list[str]:
-    """Whole hadith in or whole hadith out. Returns ids only, so it cannot alter text."""
+    """Whole hadith in or whole hadith out. Returns ids only, so it cannot alter text.
+
+    `weak_ids` are weak, disputed or ungraded. They come after the others that answer as directly, but
+    a side of the topic for which only such reports were found keeps its turn.
+    """
     ranked = []
     for wanted in ("relevant", "partial"):
-        ids = [i for i, grade in grades if grade == wanted]
+        ids = sorted((i for i, grade in grades if grade == wanted), key=lambda i: i in weak_ids)
         # The main search often finds one side of a topic many times. Taking turns with the
         # hadiths that only the extra searches found lets the other sides into the answer.
         main = [i for i in ids if i not in other_ids]
