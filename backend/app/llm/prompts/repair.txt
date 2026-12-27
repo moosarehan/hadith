@@ -5,6 +5,8 @@ Every statement in "statements" has a problem, described in its "problem". Write
 - Change only what the problem names, unless the whole statement is wrong.
 - If the problem is the name of somebody who only asks or tells, do not put another name there: write "a Companion", "a man" or "a woman", or leave the person out.
 - If the texts of a hadith differ at this point ("when you sell" in one, "when you buy" in another), use a word that fits all of them ("when you trade") or leave the detail out.
+- If the statement joins things of two hadiths that differ, keep what the first cited hadith says and leave out the other.
+- Tell what a comparison or a gesture means ("very close to each other"), not only the picture. If a hadith has a gesture beside its texts, use the meaning given there.
 - One or two short sentences in your own words. Do not quote or reproduce hadith text word for word. No collection names, ids or hadith numbers in the text.
 - Write in the language and script named in answer_language, with everyday words that every reader knows. Use no word of another language or script.
 - Give no legal ruling and do not say whether a hadith is authentic.
