@@ -4,6 +4,7 @@ import asyncio
 
 from app.graph.evidence import refine_evidence, word_count
 from app.graph.state import ChatState, GraphDeps
+from app.notices import rests_only_on_weak
 from app.retrieval.fusion import group_near_duplicates
 
 
@@ -14,7 +15,8 @@ def _choose(state: ChatState, deps: GraphDeps) -> list[str]:
         if row["hadith_id"] in state["kept_ids"]
     ]
     ids = [hadith_id for hadith_id, _ in grades]
-    counts = {h.hadith_id: word_count(h) for h in deps.store.get_many(ids)}
+    hadiths = deps.store.get_many(ids)
+    counts = {h.hadith_id: word_count(h) for h in hadiths}
     groups = group_near_duplicates(
         deps.store.comparison_texts(ids), deps.settings.near_duplicate_threshold
     )
@@ -25,6 +27,7 @@ def _choose(state: ChatState, deps: GraphDeps) -> list[str]:
         deps.settings.max_evidence,
         deps.settings.evidence_word_budget,
         set(state["other_ids"]),
+        {h.hadith_id for h in hadiths if rests_only_on_weak([h])},
     )
 
 
