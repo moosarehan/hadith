@@ -101,10 +101,11 @@ letter. Only the explanation is written by a model, and it is checked like every
 2. Hadiths that only say "the tradition above was also transmitted through another chain" are never found for a
    topic (`app/corpus/pointers.py`). Asked for by number, they are shown with a notice and explained together with
    the hadith they point at.
-3. `LLM_GRADING_MODEL` grades up to 46 hadiths in four requests: direct, relevant, partial, irrelevant.
+3. `LLM_GRADING_MODEL` grades up to 48 hadiths in four requests: direct, relevant, partial, irrelevant.
 4. The last `LLM_CHECKING_MODEL` reads the direct ones side by side and chooses up to six: the most direct first,
    no report twice, nothing about another situation. The merely relevant ones are used only if fewer than three
-   are direct. If this step fails or takes over 12 seconds, the grades decide. All others stand behind "show more".
+   are direct. If this step fails or takes over 12 seconds, the grades decide. Behind "show more"
+   stand the other direct ones. A hadith that turned out to be about something else is not shown at all.
 5. The writer reads the chosen ones once more. A hadith that none of its sentences needed goes behind "show more"
    as well, so what stands beside the answer is what the answer is about.
 
@@ -159,7 +160,23 @@ With a server running, `scripts/smoke_server.py` exercises it over HTTP.
 - A sentence with a letter of another script is not shown, in any language, unless the word stands in
   the question. If only one to three words slipped in, code puts Hindi letters into Urdu ones, a second model
   gives the right word for the rest, and the sentence is then checked like every other.
-- An explanation has at most six parts, however long the hadith is, so checking it takes few requests.
+- An explanation has at most six parts, so checking it takes few requests. For a hadith of more than 250 words the
+  model first numbers all its scenes, then chooses at most eight of them from the beginning, the middle and the end, and
+  tells each in one or two sentences (`explain_long`). Code puts them into the order of the hadith
+  and sends the story back once if its end is missing. The model always
+  gets the whole hadith: no part of a text is ever cut off, neither on the screen nor in a request.
+- An explanation has to be easier than the translation. The model writes it as if for a child and names the hard
+  words in it, and code puts their meaning behind the sentence in which they first come. An Urdu word that more than
+  100 passages contain counts as known. The checker accepts such a meaning although no hadith states it.
+- "Like these two" with two fingers held together comes in fourteen hadiths. `for_prompt` tells the models what is meant.
+- Of the same report in several books, the search adds the one from Bukhari or Muslim, or at least a sound one,
+  right behind the weaker one, and that one is chosen first. On 28 questions this found 165 instead of 149 of the
+  wanted hadiths. Other Arabic names of the topic as extra searches were tried too: they found fewer.
+- If a question is about the end or the punishment of somebody, the router asks what becomes of him on the Day of
+  Resurrection, and this search gets two turns. The hadiths say it like that, and "What is the end of one who breaks
+  his promise?" did not find them. Two turns for every question found fewer hadiths (141 instead of 147).
+- A hadith that the user names by number is opened at once. If the model that reads the question takes longer
+  than six seconds, the hadith is simply explained.
 - Roman Urdu has no fixed spelling, so the question is put into one plain sentence once, and every
   later step uses that. The answer is written and checked in Urdu script. Code puts it into Latin letters
   last, from a word list (`app/roman_words.txt`), so no model can slip there.
