@@ -32,9 +32,9 @@ class Settings(BaseSettings):
     # This also saves calls: NVIDIA takes only so many a minute for each model.
     # Grading needs English only, so a small, fast model does it as well (eval/models.md).
     llm_grading_model: str = "nvidia/nemotron-3.5-lightning-30b-a3b"
-    # Comparing an answer with its hadiths needs good Urdu and a moment of thought. This model found
-    # every wrong word of the test set, the main model 59 of 63.
-    llm_checking_model: str = "thinkingmachines/inkling-2-mini"
+    # Comparing an answer with its hadiths needs good Urdu and a moment of thought. In order of trust: the
+    # first found every wrong word of the test set, the second 60 of 63, the main model 59 (eval/checker.md).
+    llm_checking_model: CsvList = ["thinkingmachines/inkling-2-mini", "qwen/qwen4-35b-a3b"]
     # Let the model reason before grading, writing and verifying. Answers then take about three
     # minutes instead of half a minute (measured with nemotron-3.5-super on 2026-12-26).
     llm_thinking: bool = False
@@ -93,7 +93,7 @@ class Settings(BaseSettings):
         return init_settings, dotenv_settings, env_settings, file_secret_settings
 
     @field_validator(
-        "llm_candidates", "enabled_collections", "cors_origins", "allowed_hosts", mode="before"
+        "llm_candidates", "llm_checking_model", "enabled_collections", "cors_origins", "allowed_hosts", mode="before"
     )
     @classmethod
     def _split_csv(cls, value: object) -> object:
