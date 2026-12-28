@@ -14,26 +14,30 @@ from app.api.schemas import HadithOut
 from app.config import Settings
 from app.corpus.citations import parse_references
 from app.errors import AppError, ProviderUnavailableError
-from app.graph.evidence import for_prompt, refine_evidence
+from app.graph.evidence import for_prompt, gives_reason, refine_evidence
+from app.graph import compare as comparing
 from app.graph.graph import build_graph
-from app.graph.intent import wants_explanation, wants_text_only
+from app.graph.intent import asks_for_one_thing, wants_explanation, wants_text_only
 from app.graph.nodes import generate as writing
 from app.graph.nodes import route as routing
-from app.graph.nodes.generate import _DAUGHTER, _GOES_ON
+from app.graph.nodes.generate import _DAUGHTER, _GOES_ON, NO_REASON
 from app.graph.nodes.grade_documents import decide
 from app.graph.nodes.verify import check_statement
 from app.graph.service import ChatService
 from app.graph.state import ChatState, GraphDeps, fresh_turn
 from app.llm.schemas import (
     BestHadiths, ContextualizedQuestion, DocumentGrades, Draft, Explanation, GeneralAnswer, KnownHadith, LongExplanation,
-    OwnWord, OwnWords, Repairs,
-    RewrittenQueries, RouteDecision, VerificationResult,
+    OwnWord, OwnWords, Recall, RecalledHadith, Repairs,
+    Objections, PointedAnswer, RewrittenQueries, RouteDecision, VerificationResult,
 )
+from app.retrieval.fusion import group_near_duplicates
 from app.retrieval.hybrid import RetrievalResult
 from tests.conftest import LONG_TEXT, ROOT
 
 
 class FakeRetriever:
+    store = None
+
     def __init__(self, *results):
         self.results = list(results)
         self.calls = []
@@ -42,6 +46,9 @@ class FakeRetriever:
         self.calls.append((queries, filters))
         ids = self.results.pop(0) if self.results else []
         return RetrievalResult([i for i in ids if i not in filters.excluded_ids], True)
+
+    def same_reports(self, hadith_ids):
+        return group_near_duplicates(self.store.comparison_texts(hadith_ids), 0.2)
 
 
 PRAISED = {
@@ -63,12 +70,13 @@ class FakeLlm:
     def __init__(self, **overrides):
         self.overrides = overrides
         self.calls = []
+        self.recalls = []  # these run next to the router, so they are kept out of the order of the calls
 
     async def structured(self, task, data, schema):
         if task in ("grade_documents", "choose_hadiths"):
             assert not any("id" in row for row in data["hadiths"])  # these see short numbers
             data = {k: self._with_ids(v) if isinstance(v, list) else v for k, v in data.items()}
-        self.calls.append((task, data))
+        (self.recalls if task.startswith("recall") else self.calls).append((task, data))
         override = self.overrides.get(task, self.overrides.get("generate") if task in EXPLAINING else None)
         if isinstance(override, list):
             override = override.pop(0) if len(override) > 1 else override[0]
@@ -100,6 +108,11 @@ class FakeLlm:
     def route(self, data):
         return RouteDecision(route="hadith_topic", query_en="patience", query_ur="صبر")
 
+    def recall(self, data):
+        return Recall()
+
+    recall_again = recall
+
     def general_answer(self, data):
         return GeneralAnswer(answer="Hello there", needs_retrieval=False)
 
@@ -108,6 +121,9 @@ class FakeLlm:
 
     def choose_hadiths(self, data):
         return BestHadiths(best=[row["hadith"] for row in data["hadiths"]])
+
+    def judge_objections(self, data):
+        return Objections(objections=[])
 
     def own_words(self, data):
         return OwnWords(words=[])
@@ -179,7 +195,7 @@ class Harness:
     def __init__(self, store, retriever, llm, **changes):
         changes.setdefault("enabled_collections", "bukhari,muslim,abudawud")
         self.retriever, self.llm = retriever, llm
-        llm.store = store
+        llm.store = retriever.store = store
         settings = Settings(_env_file=None, **changes)
         self.graph = build_graph(GraphDeps(store, retriever, llm, settings), InMemorySaver())
         self.chat = ChatService(self.graph, store)
@@ -396,10 +412,44 @@ async def test_enough_relevant_hadiths_need_no_further_search(make):
 
 
 async def test_router_searches_reach_the_retriever(make):
-    decision = RouteDecision(route="hadith_topic", query_en="a", query_ur="ب", other_hadiths=[KnownHadith(arabic="الصبر ضياء abc", english=e) for e in "bcdefg"])
-    h = make(["bukhari:2"], llm=FakeLlm(route=decision))
+    decision = RouteDecision(route="hadith_topic", query_en="a", query_ur="ب")
+    h = make(["bukhari:2"], llm=FakeLlm(route=decision, recall=known("abc"), recall_again=known("dbe", asks="What is b?")))
     await h.ask("patience")
-    assert h.retriever.calls[0][0].more == tuple(("الصبر ضياء", e) for e in "bcdef")
+    queries = h.retriever.calls[0][0]
+    # Both models take turns, and what both of them know is searched once.
+    assert queries.more == tuple((f"الصبر {'ابتثج'['abcde'.index(e)]}", e) for e in "adbce")
+    assert queries.meaning == "What is b?"  # the router gave none
+
+
+async def test_a_slow_or_broken_recall_does_not_stop_the_search(make, monkeypatch):
+    async def slow(*_):
+        await asyncio.sleep(5)
+
+    monkeypatch.setattr(routing, "RECALL_WAIT", 0.05)
+    h = make(["bukhari:2"], llm=FakeLlm(recall_again=ProviderUnavailableError()))
+    ask = h.llm.structured
+    monkeypatch.setattr(h.llm, "structured", lambda task, *rest: slow() if task == "recall" else ask(task, *rest))
+    reply = await asyncio.wait_for(h.ask("patience"), 4)
+    assert reply.status == "answered" and h.retriever.calls[0][0].more == ()
+
+
+async def test_a_named_hadith_needs_no_recall(make):
+    h = make()
+    await h.ask("Explain Bukhari 2")
+    assert h.llm.recalls == []
+
+
+async def test_one_failed_part_of_the_grading_does_not_lose_the_others(make):
+    def flaky(data):
+        if data["hadiths"][0]["id"] == "bukhari:1":
+            raise ProviderUnavailableError
+        return graded("direct", True)(data)
+
+    h = make(SIX, llm=FakeLlm(grade_documents=flaky), grading_batch=2)
+    reply = await h.ask("patience")
+    shown = {x.hadith_id for x in reply.hadiths + reply.more_hadiths}
+    assert reply.status == "answered" and shown <= set(SIX[2:]) and shown
+    assert not {"bukhari:1", "bukhari:2"} & set((await h.state())["rejected_ids"])  # nobody has read them
 
 
 async def test_naming_the_topic_needs_a_kept_hadith(make):
@@ -420,11 +470,16 @@ async def test_router_tells_whether_the_topic_is_modern(make):
     assert reply.notices == [] and h.llm.tasks().count("route") == 1
 
 
+def known(letters, asks=""):
+    rows = [RecalledHadith(arabic=f"الصبر {'ابتثج'['abcde'.index(e)]} xyz", english=e) for e in letters]
+    return Recall(asks=asks, hadiths=rows)
+
+
 SIX = ["bukhari:1", "bukhari:2", "bukhari:3", "bukhari:7", "abudawud:1", "abudawud:2"]
 
 
 async def test_all_direct_hadiths_are_read_side_by_side_before_some_are_shown(make):
-    llm = FakeLlm(grade_documents=graded("direct", True), choose_hadiths=BestHadiths(best=[3, 99, 3, 4], also=[2], repeats=[4]))
+    llm = FakeLlm(grade_documents=graded("direct", True), choose_hadiths=BestHadiths(best=[3, 99, 3, 4], also=[2], repeats=[{"hadith": 4, "same_as": 3}]))
     h = make(SIX, llm=llm, grading_batch=2)
     reply = await h.ask("patience")
     given = [row["id"] for row in llm.given("choose_hadiths")[0]["hadiths"]]
@@ -441,7 +496,7 @@ async def test_without_a_comparison_the_grades_decide(make, failure):
     assert {x.hadith_id for x in reply.hadiths} == set(SIX)
 
 
-async def test_only_direct_answers_are_compared_if_there_are_enough(make):
+async def test_other_sides_are_compared_although_there_are_direct_answers(make):
     async def shown(direct, best):
         given = {i: "relevant" for i in SIX} | dict.fromkeys(direct, "direct")
         llm = FakeLlm(grade_documents=grades(True, **given), choose_hadiths=BestHadiths(best=best))
@@ -450,8 +505,8 @@ async def test_only_direct_answers_are_compared_if_there_are_enough(make):
 
     direct = SIX[:4]
     given, chosen = await shown(direct, [2, 1])
-    assert set(given) == set(direct) and chosen == [given[1], given[0]]
-    # With too few of them the others are compared as well.
+    # The small model calls many a well-known hadith only relevant, so the better one reads those too.
+    assert set(given[:4]) == set(direct) and set(given) == set(SIX) and chosen == [given[1], given[0]]
     given, chosen = await shown(direct[:2], [3, 2])
     assert set(given[:2]) == set(direct[:2]) and len(given) == 6 and chosen == [given[2], given[1]]
 
@@ -748,6 +803,21 @@ def test_references_at_the_end_are_cut_off(store):
         assert writing._without_references(text, hadiths) == text
 
 
+def test_the_same_saying_comes_with_its_other_translations(store):
+    hadith = store.get_many(["bukhari:2"])[0]
+    prompt = for_prompt([hadith], {"bukhari:2": ["Another translation."]})[0]
+    assert prompt["elsewhere"] == ["Another translation."] and "elsewhere" not in for_prompt([hadith])[0]
+
+
+def test_a_condition_comes_with_a_hint(store):
+    """The writer told "had I not heard it, I would not have given it" as if he had not given it."""
+    hadith = store.get_many(["bukhari:2"])[0]
+    asked = replace(hadith, text_ar="لَوْلاَ أَنْ أَشُقَّ عَلَى أُمَّتِي لأَمَرْتُهُمْ", text_en="Were it not hard, I would order it.")
+    assert "what really happened" in for_prompt([asked])[0]["if_not"]
+    why = replace(asked, text_en="Why do they not come?")  # the same word in a question
+    assert "if_not" not in for_prompt([hadith])[0] and "if_not" not in for_prompt([why])[0]
+
+
 def test_a_daughter_is_not_called_a_son():
     texts = ["زینب بن جحش", "ام حبیبہ بن ابی سفیان", "عبداللہ بن عمر", "امام بن ماجہ"]
     assert [_DAUGHTER.sub(r"\1 بنت", t) for t in texts] == ["زینب بنت جحش", "ام حبیبہ بنت ابی سفیان", *texts[2:]]
@@ -755,7 +825,7 @@ def test_a_daughter_is_not_called_a_son():
 
 async def test_only_hadiths_that_answer_the_question_stand_behind_show_more(make):
     given = dict.fromkeys(SIX, "relevant") | dict.fromkeys(SIX[:4], "direct")
-    best = BestHadiths(best=[1, 2], repeats=[3], other_subject=[4])
+    best = BestHadiths(best=[1, 2], repeats=[{"hadith": 3, "same_as": 1}], other_subject=[4])
     reply = await make(SIX, llm=FakeLlm(grade_documents=grades(True, **given), choose_hadiths=best)).ask("patience")
     assert len(reply.hadiths) == 2 and len(reply.more_hadiths) == 1
     assert {x.hadith_id for x in reply.hadiths + reply.more_hadiths} < set(SIX[:4])
@@ -1047,6 +1117,232 @@ async def test_a_word_that_does_not_fit_is_a_slip_whatever_the_verdict(make):
     assert reply.status == "answered" and "repair" not in llm.tasks()
 
 
+def judged(verdict_):
+    return Objections.model_validate({"objections": [{"statement": 2, "verdict": verdict_}]})
+
+
+@pytest.mark.parametrize("judge, texts, asked_for", [
+    (judged("false_objection"), ["Being steadfast is praised.", "Allah helps who tries."], 1),
+    (judged("true_objection"), ["Being steadfast is praised."], 1),
+    (Objections(objections=[]), ["Being steadfast is praised."], 1),
+    (ProviderUnavailableError(), ["Being steadfast is praised."], comparing.TRIES),
+    ([ProviderUnavailableError(), judged("false_objection")], ["Being steadfast is praised.", "Allah helps who tries."], 2),
+])
+async def test_a_right_statement_is_not_lost_by_a_false_objection(make, monkeypatch, judge, texts, asked_for):
+    monkeypatch.setattr(comparing, "NEXT_TRY", 0)
+    better = Repairs.model_validate({"statements": [
+        {"statement": 2, "text": "Allah helps who tries.", "hadith_ids": ["bukhari:3"]},
+    ]})
+    checks = [verdict("right", "changed"), verdict("right", "changed")]
+    llm = FakeLlm(generate=TWO, repair=better, verify=checks, judge_objections=judge)
+    reply = await make(["bukhari:2", "bukhari:3"], llm=llm).ask("patience")
+    assert [s.text for s in reply.answer] == texts
+    assert llm.tasks().count("judge_objections") == asked_for  # only when nothing can be written again
+    asked = llm.given("judge_objections")[0]["statements"]
+    assert [(s["statement"], s["text"], s["objection"]) for s in asked] == [
+        (2, "Allah helps who tries.", "The hadith says it differently: fix it.")
+    ]
+    assert any("left out" in n for n in reply.notices) == (len(texts) == 1)
+
+
+def by_hadith(**verdicts):
+    """The verdict on a statement depends on the hadith that it is laid beside."""
+    def check(data):
+        rows = [
+            {"statement": s["statement"], "helps": True, "verdict": (v := verdicts.get(s["cites"][0].replace(":", "_"), "right")),
+             "correction": "" if v == "right" else "This hadith speaks of an oath, not of testimony."}
+            for s in data["statements"]
+        ]
+        return VerificationResult.model_validate({"checks": rows})
+    return check
+
+
+BOTH = draft("False testimony is a great sin.", "bukhari:2", "bukhari:3")
+
+
+async def test_a_note_about_two_hadiths_is_laid_beside_each_of_them(make):
+    """What only one of them says once passed for the other one too."""
+    own = Repairs.model_validate({"statements": [{"statement": 2, "text": "A false oath is a great sin.", "hadith_ids": ["bukhari:3"]}]})
+    llm = FakeLlm(generate=BOTH, repair=own, verify=[by_hadith(bukhari_3="changed"), by_hadith()])
+    reply = await make(["bukhari:2", "bukhari:3"], llm=llm).ask("patience")
+    assert [s["cites"] for s in llm.given("verify")[0]["statements"]] == [["bukhari:2"], ["bukhari:3"]]
+    assert [(s.text, s.citations) for s in reply.answer] == [
+        ("False testimony is a great sin.", ["bukhari:2"]), ("A false oath is a great sin.", ["bukhari:3"])
+    ]
+    problem = llm.given("repair")[0]["statements"]
+    assert len(problem) == 1 and "speaks of an oath" in problem[0]["problem"] and "note of its own" in problem[0]["problem"]
+
+
+@pytest.mark.parametrize("repair", [Repairs(statements=[]), None])
+async def test_a_note_never_stands_beside_a_hadith_that_does_not_say_it(make, repair):
+    llm = FakeLlm(generate=BOTH, verify=by_hadith(bukhari_3="changed"), judge_objections=judged("true_objection"))
+    if repair:
+        llm.overrides["repair"] = repair
+    reply = await make(["bukhari:2", "bukhari:3"], llm=llm).ask("patience")
+    assert [(s.text, s.citations) for s in reply.answer] == [("False testimony is a great sin.", ["bukhari:2"])]
+    assert not any("left out" in n for n in reply.notices)  # the reader still has the statement
+
+
+async def test_a_note_that_fits_all_its_hadiths_stays_one(make):
+    llm = FakeLlm(generate=BOTH)
+    reply = await make(["bukhari:2", "bukhari:3"], llm=llm).ask("patience")
+    assert [(s.text, s.citations) for s in reply.answer] == [("False testimony is a great sin.", ["bukhari:2", "bukhari:3"])]
+    assert "repair" not in llm.tasks()
+
+
+async def test_the_writer_looks_again_before_it_says_that_there_is_no_reason(make):
+    shown = [{"text": "Allah gives him patience because he is patient.", "hadith_ids": ["bukhari:3"]}]
+    denies = PointedAnswer(told=False, not_told="It does not say why.", statements=shown)
+    llm = FakeLlm(
+        contextualize=ContextualizedQuestion(standalone_question="why?", hadith_positions=[1]),
+        generate=[Draft(statements=shown), denies, PointedAnswer(told=True, statements=shown)],
+    )
+    h = make(["bukhari:3"], llm=llm)
+    await h.ask("patience")
+    reply = await h.ask("why does Allah make him patient?")
+    assert [s.text for s in reply.answer] == [shown[0]["text"]]
+    first, second = llm.given("generate")[-2:]
+    assert first["reasons"][0].startswith("Whoever remains patient") and "that deed is why" in second["feedback"]
+
+
+@pytest.mark.parametrize("text, once", [
+    ("وہ غصے کا گھونٹ نگلتا ہے ہے۔", "وہ غصے کا گھونٹ نگلتا ہے۔"), ("وہ بار بار آیا۔", "وہ بار بار آیا۔"),
+    ("वह सब्र करता है है।", "वह सब्र करता है।"), ("He said the the truth.", "He said the truth."), ("Theirs is a sin.", "Theirs is a sin."),
+])
+def test_a_little_word_said_twice_stands_once(text, once):
+    assert writing._ended(text, "en") == once
+
+
+@pytest.mark.parametrize("language, texts, again", [
+    ("ur", ["صبر تو صدمے کے شروع میں ہے۔"], True),
+    ("ur", ["صبر صدمے کے شروع میں ہے۔", "صبر تو صدمے کے شروع میں۔"], True),
+    ("ur", ["جب کوئی مشکل آئے تو فوراً برداشت کرو۔", "بعد میں خود ہی دل ٹھہر جاتا ہے۔"], False),
+    ("en", ["Patience is at the first stroke.", "It is at the stroke of a calamity."], True),
+    ("en", ["When something bad happens, stay calm at once.", "Later everybody becomes calm anyway."], False),
+    ("hi", ["सब्र पहले सदमे पर है।"], True), ("hi", ["सब्र पहले सदमे पर है।", "उसी वक़्त सह लेना असली सब्र है।"], False),
+])
+def test_an_explanation_that_only_repeats_is_noticed(store, language, texts, again):
+    told = Explanation.model_validate({"statements": [{"text": t, "hadith_ids": ["bukhari:2"]} for t in texts], "hard_words": []})
+    assert bool(writing._only_told_again(told, store.get_many(["bukhari:2"]), language, store)) is again
+
+
+def with_picture(meaning, *statements):
+    return Explanation.model_validate({
+        "pictures": [{"hadith_id": "bukhari:2", "picture": "the first stroke", "stands_for": "at once", "in_easy_words": meaning}],
+        "statements": [{"text": t, "hadith_ids": ["bukhari:2"]} for t in statements], "hard_words": [],
+    })  # fmt: skip
+
+
+async def test_the_meaning_of_a_figure_of_speech_is_part_of_the_explanation(make):
+    """The writer knew it, but left it out, and the checker took it for an addition of the writer."""
+    llm = FakeLlm(explain=with_picture("Whoever stays calm at once is steadfast.", "He spoke of patience."))
+    reply = await make(llm=llm).ask("explain bukhari 2")
+    assert [s.text for s in reply.answer] == ["He spoke of patience.", "Whoever stays calm at once is steadfast."]
+    assert llm.tasks().count("explain") == 1  # nothing is missing, so it is not asked again
+    checked = llm.given("verify")[0]["statements"]
+    assert all(s["pictures"] == ["the first stroke = at once"] for s in checked)
+
+
+def test_a_meaning_that_the_statements_tell_already_is_not_repeated():
+    told = with_picture("Stay calm at once.", "He said that you should stay calm at once.")
+    statements = [s.model_dump() for s in told.statements]
+    assert len(writing._with_pictures(statements, told.pictures, ["bukhari:2"])) == 1
+    assert writing._with_pictures(statements, told.pictures, ["bukhari:3"])[0]["text"] == statements[0]["text"]
+
+
+@pytest.mark.parametrize("hadith_has, stopped", [("sneezing", True), ("no word for it", False), ("nothing", False), ("north", True)])
+def test_a_word_is_a_slip_only_if_the_hadith_has_another_one(hadith_has, stopped):
+    word = {"word": "\u06a9\u06be\u0627\u0646\u0633\u06cc", "english": "cough", "hadith_has": hadith_has, "fits": False}
+    check = VerificationResult.model_validate({"checks": [{"statement": 1, "verdict": "right", "new_words": [word]}]}).checks[0]
+    assert bool(comparing._problem(check)) is stopped
+
+
+async def test_nobody_overrules_what_code_has_found(make):
+    copied = draft(" ".join(LONG_TEXT.split()[:22]), "bukhari:4")
+    again = Repairs.model_validate({"statements": [copied.statements[0].model_dump() | {"statement": 1}]})
+    llm = FakeLlm(generate=copied, repair=again, verify=verdict("changed"), judge_objections=judged("false_objection"))
+    assert (await make(["bukhari:4"], llm=llm).ask("patience")).status == "evidence_only"
+    assert "judge_objections" not in llm.tasks()
+
+
+async def test_a_hadith_beside_the_question_goes_to_the_others(make):
+    llm = FakeLlm(generate=TWO, verify=verdict("right", "right", strays=[2]))
+    reply = await make(["bukhari:2", "bukhari:3"], llm=llm).ask("patience")
+    assert [h.hadith_id for h in reply.hadiths] == ["bukhari:2"]
+    assert [h.hadith_id for h in reply.more_hadiths] == ["bukhari:3"]
+
+
+@pytest.mark.parametrize("text, one_thing", [
+    ("Pehli hadith mein do logon par jaiz kyun kaha gaya? Asaan alfaz mein samjhao", True),
+    ("پہلی حدیث میں ایسا کیوں کہا گیا؟ آسان الفاظ میں سمجھائیں", True),
+    ("दूसरी हदीस में ऐसा क्यों कहा गया, आसान अल्फाज़ में समझाओ", True),
+    ("Why does the second one say this? Explain it simply", True), ("who said this?", True),
+    ("explain the hadith about the man who gave water when he was thirsty", False),
+    ("teesri hadith asaan alfaz mein samjhao", False), ("is ka matlab kya hai", False),
+])
+async def test_why_wants_an_answer_and_not_only_an_explanation(make, text, one_thing):
+    assert asks_for_one_thing(text) is one_thing
+    points = ContextualizedQuestion(standalone_question=text, hadith_positions=[1], asks_for="explanation")
+    h = make(["bukhari:2", "bukhari:3"], llm=FakeLlm(contextualize=points))
+    await h.ask("patience")
+    await h.ask(text)
+    assert h.llm.given("verify")[-1]["particular_question"] is one_thing
+
+
+@pytest.mark.parametrize("language, said", [("en", NO_REASON["en"]), ("ur", NO_REASON["ur"]), ("roman_ur", "Hadith mein us ki wajah")])
+@pytest.mark.parametrize("told", [True, False])
+async def test_code_says_that_a_hadith_states_no_reason(make, monkeypatch, language, said, told):
+    monkeypatch.setattr(writing, "reasons", lambda hadith: [])
+    text = {"en": "Why does the first one say this?", "ur": "پہلی حدیث میں ایسا کیوں کہا گیا؟"}.get(language, "Pehli hadith mein aisa kyun kaha gaya?")
+    shown = {"text": PRAISED["English" if language == "en" else "Urdu in Urdu script"], "hadith_ids": ["bukhari:2"]}
+    llm = FakeLlm(
+        contextualize=ContextualizedQuestion(standalone_question=text, hadith_positions=[1]),
+        generate=lambda data: PointedAnswer(told=told, not_told="" if told else "The model says it too.", statements=[shown])
+        if data["particular_question"] else Draft(statements=[shown]),
+    )
+    h = make(["bukhari:2", "bukhari:3"], llm=llm)
+    await h.ask({"en": "patience", "ur": "صبر کیا ہے؟"}.get(language, "sabr kya hai"))
+    reply = await h.ask(text)
+    assert reply.answer[0].text.startswith(said) and len(reply.answer) == 2
+    assert said not in str(llm.given("verify")[-1])  # what code knows needs no check
+
+
+@pytest.mark.parametrize("text, repeats", [
+    ("حدیث میں یہ نہیں بتایا گیا کہ حسد ان دو لوگوں کے بارے میں جائز کیوں ہے۔", True),
+    ("The hadith does not say why envy is allowed for these two.", True), ("हदीस में यह नहीं बताया गया कि ऐसा क्यों है।", True),
+    ("اس کی وجہ نہیں بتائی گئی، بلکہ صرف یہ کہ ہر شخص کو نیت کا اجر ملے گا۔", False),
+    ("The Prophet ﷺ did not say who will win.", False), ("صبر وہی ہے جو صدمے کے شروع میں ہو۔", False),
+])
+def test_a_missing_reason_is_said_once(text, repeats):
+    assert writing._only_denies(text) is repeats
+
+
+async def test_the_writer_says_what_else_a_hadith_does_not_tell(make):
+    pointed = PointedAnswer(told=False, not_told="It does not say who asked.", statements=[{"text": PRAISED["English"], "hadith_ids": ["bukhari:2"]}])
+    llm = FakeLlm(
+        contextualize=ContextualizedQuestion(standalone_question="who asked?", hadith_positions=[1]),
+        generate=[Draft(statements=pointed.statements), pointed],
+    )
+    h = make(["bukhari:2", "bukhari:3"], llm=llm)
+    await h.ask("patience")
+    reply = await h.ask("who asked?")
+    assert [s.text for s in reply.answer] == ["It does not say who asked.", PRAISED["English"]]
+    assert "reasons" not in llm.given("generate")[-1]
+
+
+@pytest.mark.parametrize("arabic, english, reason", [
+    ("لا حسد إلا في اثنتين", "Envy is allowed for two", False), ("فإنه لا يدري", None, True),
+    ("ليس الشديد بالصرعة إنما الشديد الذي يملك نفسه", None, True), ("إنما الصبر عند الصدمة الأولى", None, False),
+    (None, "Do it, for he does not know", True), (None, "He prayed for his son", False),
+    (None, "Whoever visits the sick, angels pray for him", True), (None, "Two men: a man whom Allah gave wealth", False), (None, "because of that", True),
+    ("لاَ يَدْخُلُ الْجَنَّةَ مَنْ لاَ يَأْمَنُ جَارُهُ", None, True), ("خَرَجَ مِنَ الْبَيْتِ وَمَنَعَهُ", None, False),
+    (None, "He will not enter Paradise whose neighbour is not safe from him", True),
+])
+def test_a_reason_needs_a_word_that_joins_it(store, arabic, english, reason):
+    hadith = replace(store.get_many(["bukhari:2"])[0], text_ar=arabic, text_en=english)
+    assert gives_reason(hadith) is reason
+
+
 async def test_statements_beside_the_question_are_left_out(make):
     llm = FakeLlm(generate=TWO, verify=verdict("right", "changed", strays=[2]))
     reply = await make(["bukhari:2", "bukhari:3"], llm=llm).ask("patience")
@@ -1130,6 +1426,14 @@ async def test_a_word_of_another_language_does_not_cost_the_sentence(make):
         llm = FakeLlm(generate=slip, own_words=answer, repair=Repairs.model_validate({"statements": [{"statement": 1, "text": "صبر کی تعریف کی گئی ہے۔", "hadith_ids": ["bukhari:2"]}]}))
         reply = await make(["bukhari:2"], llm=llm).ask("صبر پر حدیث")
         assert [s.text for s in reply.answer] == ["صبر کی تعریف کی گئی ہے۔"]
+
+
+async def test_an_arabic_word_that_no_urdu_reader_knows_is_replaced(make):
+    own = OwnWords(words=[OwnWord(word="متحاب", own="محبت کرنے والے")])
+    llm = FakeLlm(generate=draft("دو متحاب لوگوں کے لیے صبر اجر ہے۔", "bukhari:2"), own_words=own)
+    reply = await make(["bukhari:2"], llm=llm).ask("صبر پر حدیث")
+    assert reply.answer[0].text == "دو محبت کرنے والے لوگوں کے لیے صبر اجر ہے۔"
+    assert llm.given("own_words")[0]["statements"][0]["words"] == ["متحاب"]
 
 
 async def test_an_urdu_word_with_hindi_letters_needs_no_model(make):
