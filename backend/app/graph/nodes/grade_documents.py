@@ -1,11 +1,15 @@
 """CRAG. The LLM grades relevance; code decides what happens next."""
 
 import asyncio
+import logging
 
 from app.db.hadith_store import Hadith
+from app.errors import AppError
 from app.graph.evidence import ANSWERS, numbered
 from app.graph.state import ChatState, GraphDeps, asked
 from app.llm.schemas import DocumentGrades
+
+logger = logging.getLogger(__name__)
 
 
 def decide(grades: list[str], sufficient: bool) -> str:
@@ -43,9 +47,20 @@ async def grade_documents(state: ChatState, deps: GraphDeps) -> dict:
     )
     size = deps.settings.grading_batch
     batches = [hadiths[i : i + size] for i in range(0, len(hadiths), size)]
-    results = await asyncio.gather(*(_grade(state, deps, batch, kept) for batch in batches))
+    done = await asyncio.gather(*(_grade(state, deps, batch, kept) for batch in batches), return_exceptions=True)
+    failed = [result for result in done if isinstance(result, BaseException)]
+    # The hadiths of the other requests are enough for an answer. Without any the user is told.
+    if len(failed) == len(done) or any(not isinstance(exc, AppError) for exc in failed):
+        raise failed[0]
+    results = [result for result in done if not isinstance(result, BaseException)]
+    unread = {
+        hadith.hadith_id
+        for batch, result in zip(batches, done, strict=True) if isinstance(result, BaseException) for hadith in batch
+    }  # fmt: skip
+    if unread:
+        logger.warning("%s hadiths could not be graded", len(unread))
     given = {hadith_id: grade for grades, _, _ in results for hadith_id, grade in grades.items()}
-    rows = earlier + [{"hadith_id": i, "grade": given.get(i, "irrelevant")} for i in ids]
+    rows = earlier + [{"hadith_id": i, "grade": given.get(i, "irrelevant")} for i in ids if i not in unread]
     by_grade = {
         grade: [row["hadith_id"] for row in rows if row["grade"] == grade]
         for grade in (*ANSWERS, "partial", "irrelevant")
