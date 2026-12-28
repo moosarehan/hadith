@@ -50,6 +50,26 @@ uv run uvicorn app.main:create_app --factory --port 8000
   model there answered "DEGRADED" or 404 for this account, hence the local default.
 - Each model has its own vector collection, so index again after switching.
 
+### Finding the right hadiths
+
+A broad question ("the rights of neighbours") has many sides, and a search for its words finds one of them again and
+again. The steps (`eval/search.md` has the numbers):
+
+1. While the router reads the question, two models name well-known hadiths, each for another side of it (`recall`).
+   Their words are only searched for. What is shown always comes from the stored books, so a slip does no harm.
+2. The question, its topic and each named hadith are searched by words and by meaning in three languages.
+3. The same report from other books or in other words is recognised (`near_duplicate_threshold` for the Arabic,
+   `same_meaning_threshold` for the meaning) and takes one place, from the best source.
+   So does a saying that stands again inside a longer report, or that is told in another order.
+4. A reranker reads the question together with each of the best 60. `RERANKER=local` runs
+   `cross-encoder/ms-marco-MiniLM-L6-v2` (Apache 2.0, 23 MB) on the CPU; it gets one English passage of each hadith,
+   which takes 2 to 4 seconds. `nvidia` uses `RERANKER_MODEL` there, which answered "DEGRADED" in December 2026.
+5. A small model grades 48 of them, and a better one reads the 16 best side by side and chooses up to six.
+
+A hint in code goes with hadiths that are easily told the wrong way round: a gesture with two fingers, and "had it not
+been for ..." (`app/graph/evidence.py`). They also bring along how other books translate the same saying, as one translator can
+be loose. A word that no Urdu reader knows is replaced by a plain one.
+
 ### Speed
 
 NVIDIA's free tier takes only a few calls a minute for each model, and it counts refused calls too. So several
@@ -102,12 +122,13 @@ letter. Only the explanation is written by a model, and it is checked like every
    topic (`app/corpus/pointers.py`). Asked for by number, they are shown with a notice and explained together with
    the hadith they point at.
 3. `LLM_GRADING_MODEL` grades up to 48 hadiths in four requests: direct, relevant, partial, irrelevant.
-4. The last `LLM_CHECKING_MODEL` reads the direct ones side by side and chooses up to six: the most direct first,
+4. `LLM_MODEL` (if it is slow or refuses, the last `LLM_CHECKING_MODEL`) reads the direct ones side by side and chooses up to six: the most direct first,
    no report twice, nothing about another situation. The merely relevant ones are used only if fewer than three
    are direct. If this step fails or takes over 12 seconds, the grades decide. Behind "show more"
    stand the other direct ones. A hadith that turned out to be about something else is not shown at all.
 5. The writer reads the chosen ones once more. A hadith that none of its sentences needed goes behind "show more"
-   as well, so what stands beside the answer is what the answer is about.
+   as well, so what stands beside the answer is what the answer is about. So does one whose sentence turned out to be
+   about something else.
 
 ### Vector storage
 
@@ -183,6 +204,12 @@ With a server running, `scripts/smoke_server.py` exercises it over HTTP.
 - The search is narrowed to a chapter only if the question itself speaks of a chapter.
 - A hadith whose English translation breaks off in the source is shown as it is, with a notice.
 - A draft that repeats 20 words of a hadith in a row, or most of a short one, does not pass.
+- A sentence that is rejected again after its repair gets one last hearing: `LLM_MODEL` sees the sentence, the hadith
+  and the objection, and only if the objection is false the sentence stays (`eval/checker.md`).
+- "Why", "who" or "how many" about a shown hadith is a question, also with "explain it in easy words" behind it. If the
+  hadith gives no reason, the answer says so. A deed for which something is promised or threatened counts as the reason.
+- A note about several hadiths is checked against each of them separately, so none is said to tell what only another one tells.
+- An explanation that only repeats the translation is written once more.
 
 ## Security notes
 
