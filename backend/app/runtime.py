@@ -26,6 +26,7 @@ from app.llm.selection import load_choice
 from app.retrieval.embeddings import Embedder, NvidiaEmbedder
 from app.retrieval.hybrid import HybridRetriever
 from app.retrieval.local_embeddings import LocalEmbedder
+from app.retrieval.local_reranker import LocalReranker
 from app.retrieval.local_vector import LocalVectorIndex
 from app.retrieval.reranker import NoReranker, NvidiaReranker, Reranker
 from app.retrieval.vector import VectorIndex, VectorSearch
@@ -50,6 +51,8 @@ def make_embedder(settings: Settings, http: NvidiaHttp) -> Embedder:
 def make_reranker(settings: Settings, http: NvidiaHttp) -> Reranker:
     if settings.reranker == "none":
         return NoReranker()
+    if settings.reranker == "local":
+        return LocalReranker(settings.reranker_folder, settings.embedding_threads)
     return NvidiaReranker(http, settings.nvidia_rerank_base_url, settings.reranker_model)
 
 
