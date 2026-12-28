@@ -34,6 +34,7 @@ async def retrieve(state: ChatState, deps: GraphDeps) -> dict:
         tuple(latest["asked"]),
         tuple((known["ar"], known["en"]) for known in latest.get("more", ())),
         tuple(latest.get("topic", ())),
+        state["meaning"],
     )
     result = await deps.retriever.search(queries, filters)
     if not result.semantic_available:
