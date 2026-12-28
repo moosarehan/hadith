@@ -7,13 +7,17 @@ from collections.abc import Sequence
 from app.corpus.citations import parse_references
 from app.corpus.normalize import normalize
 from app.db.hadith_store import Hadith
-from app.graph.compare import compare
+from app.graph.compare import UNCHECKED, acquitted, compare
 from app.graph.evidence import gesture
 from app.graph.nodes.generate import about, chances
 from app.graph.state import ChatState, GraphDeps, is_ruling
 from app.language import LANGUAGE_NAMES, foreign_words, written_language
 from app.romanize import romanize
 
+_OWN_NOTE = (
+    "Write what this hadith itself says about it, even if another statement is much like it: it stands on the page"
+    " with a note of its own."
+)
 COPIED_WORDS = 12  # fewer words in a row are never a copy
 LONG_COPY = 20  # this many always are
 MOST = 0.6
@@ -117,11 +121,50 @@ def check_statement(
     return found
 
 
+def _apart(draft: Sequence[dict], hadiths: Sequence[Hadith]) -> list[dict]:
+    """A new statement about several hadiths once for each of them, with its number in the draft as `of`.
+
+    Checked against all of them at once, "false testimony is a great sin" passed for a hadith that speaks of a
+    false oath, because the other one says it. A hadith that only points at another one has nothing to compare,
+    so it stays with the first.
+    """
+    pointers = {h.hadith_id for h in hadiths if h.points_to is not None}
+    rows = []
+    for number, statement in enumerate(draft, start=1):
+        cited = list(dict.fromkeys(statement["hadith_ids"]))
+        own = [i for i in cited if i not in pointers]
+        if statement.get("checked") or len(own) < 2:
+            rows.append(statement | {"of": number})
+            continue
+        others = [i for i in cited if i in pointers]
+        rows += [statement | {"hadith_ids": [i, *(others if i == own[0] else ())], "of": number} for i in own]
+    return rows
+
+
+def _together(rows: Sequence[dict]) -> list[dict]:
+    """The parts of a statement that are right in one again. The others get a note of their own."""
+    draft: list[dict] = []
+    whole: dict[int, dict] = {}
+    held = {row["of"] for row in rows if row.get("checked")}
+    for row in rows:
+        statement = {key: value for key, value in row.items() if key != "of"}
+        if row.get("checked") and row["of"] in whole:
+            whole[row["of"]]["hadith_ids"] += row["hadith_ids"]
+            continue
+        if row.get("checked"):
+            statement["hadith_ids"] = list(row["hadith_ids"])
+            whole[row["of"]] = statement
+        elif row["of"] in held:
+            statement |= {"extra": True, "problem": f"{row['problem']} {_OWN_NOTE}"}
+        draft.append(statement)
+    return draft
+
+
 async def verify(state: ChatState, deps: GraphDeps) -> dict:
-    draft = state["draft"]
-    if not draft:
+    if not state["draft"]:
         return _failed([], "The answer is empty.")
     hadiths = await asyncio.to_thread(deps.store.get_many, state["evidence_ids"])
+    draft = _apart(state["draft"], hadiths)
     language = written_language(state["language"])
     # Statements that passed before a repair are not checked again.
     new = {n: s for n, s in enumerate(draft, start=1) if not s.get("checked")}
@@ -135,16 +178,21 @@ async def verify(state: ChatState, deps: GraphDeps) -> dict:
     comparable = {n: s for n, s in new.items() if set(s["hadith_ids"]) & supplied}
     # There is one chance to repair a draft, so all problems are collected at once.
     question = about(state)
-    words = await asyncio.to_thread(lambda: deps.store.vocabulary)
-    checks = await compare(comparable, hadiths, question, deps.llm, words)
+    checks = await compare(comparable, hadiths, question, deps.llm, deps.store)
+    if state["regeneration_count"] >= chances(state, deps.settings.max_regenerations, only_some=True):
+        # Nothing is written again after this, so no statement is lost by a false objection.
+        doubted = {n: comparable[n] for n, check in checks.items() if check.problem not in ("", UNCHECKED) and not problems[n]}
+        told = {n: checks[n].problem for n in doubted}
+        for n in await acquitted(doubted, told, hadiths, question, deps.llm, deps.store):
+            checks[n] = checks[n]._replace(problem="")
     for n, check in checks.items():
         problems[n] += [check.problem] if check.problem else []
     strays = {n for n, check in checks.items() if not check.helps}
     if len(strays) == len(draft):
         exactly = " exactly" if question["particular_question"] else ""
         feedback = [f"No statement answers{exactly} what the user asks. If the hadiths do not say it, say so."]
-        feedback += [f"Statement {n}: {' '.join(found)}" for n, found in problems.items() if found]
-        return _failed(draft, " ".join(feedback))
+        feedback += [f"Statement {draft[n - 1]['of']}: {' '.join(found)}" for n, found in problems.items() if found]
+        return _failed(state["draft"], " ".join(dict.fromkeys(feedback)))
     if state["route"] == "exact_lookup" or not state["topic_named"]:
         strays = set()  # the user named these hadiths, or knows that they are only related
     checked = [
@@ -154,15 +202,23 @@ async def verify(state: ChatState, deps: GraphDeps) -> dict:
         for n, s in enumerate(draft, start=1)
         if n not in strays
     ]  # fmt: skip
+    # A hadith about something else would stand there without a note, so it goes behind "show more".
+    left = {hadith_id for s in checked for hadith_id in s["hadith_ids"]}
+    away = {hadith_id for n in strays for hadith_id in draft[n - 1]["hadith_ids"]} - left
+    used = {"used_ids": [i for i in state["used_ids"] if i not in away]}
+    checked = _together(checked)
+    last = state["regeneration_count"] >= chances(state, deps.settings.max_regenerations, only_some=True)
+    if last:  # the same statement stands beside another hadith, so nothing is lost without this one
+        checked = [s for s in checked if s.get("checked") or not s.get("extra")]
     good = [s for s in checked if s.get("checked")]
     if len(good) == len(checked):
-        return _passed(good, state)
-    if state["regeneration_count"] < chances(state, deps.settings.max_regenerations, only_some=True):
-        return _failed(checked, "", only_some=True)
+        return _passed(good, state) | used
+    if not last:
+        return _failed(checked, "", only_some=True) | used
     # A partial answer to a question about a ruling could mislead, so there it is all or nothing.
     if good and not is_ruling(state):
-        return _passed(good, state) | {"notices": [*state["notices"], "partly_verified"]}
-    return _failed(checked, "Statements could not be verified.")
+        return _passed(good, state) | used | {"notices": [*state["notices"], "partly_verified"]}
+    return _failed(checked, "Statements could not be verified.") | used
 
 
 def _passed(statements: list[dict], state: ChatState) -> dict:
