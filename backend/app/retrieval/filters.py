@@ -16,7 +16,8 @@ class SearchQueries:
     begin with such a question, and a heap of search words does not find them. `topic` is only the thing the
     question is about, also in the order of LANGS, because the other words of a question can drown it. `more`
     holds a few words of other hadiths that could answer the question, in Arabic and in English. The
-    translations of one hadith differ from book to book, but its Arabic words hardly do.
+    translations of one hadith differ from book to book, but its Arabic words hardly do. `meaning` is the question
+    as one plain English sentence, by which the found hadiths are put in order.
     """
 
     en: str
@@ -24,6 +25,7 @@ class SearchQueries:
     asked: tuple[str, ...] = ()
     more: tuple[tuple[str, str], ...] = ()
     topic: tuple[str, ...] = ()
+    meaning: str = ""
 
     def question(self) -> Search:
         return _filled((self.en, "en"), (self.ur, "ur"))
