@@ -14,7 +14,7 @@ from app.llm.nvidia import NvidiaHttp, ProviderFailure, RateLimiter
 from app.llm.provider import METHODS, LlmClient, NvidiaChat
 from app.llm.schemas import RouteDecision
 from app.llm.selection import ModelChoice
-from app.runtime import make_embedder
+from app.runtime import make_embedder, make_reranker
 
 DEADLINE = 50.0
 
@@ -39,6 +39,9 @@ async def check_embedding(settings: Settings, http: NvidiaHttp) -> str:
 
 
 async def check_rerank(settings: Settings, http: NvidiaHttp) -> str:
+    if settings.reranker != "nvidia":
+        scores = await make_reranker(settings, http).score("patience", ["The price of wheat", "Be patient in hardship"])
+        return f"not on NVIDIA; scores {scores} (the second is higher, or None without a reranker)"
     reply = await http.post(
         f"{settings.nvidia_rerank_base_url}/{settings.reranker_model}/reranking",
         {
