@@ -130,7 +130,7 @@ async def evaluate_checker(llm: Llm, store: HadithStore, pairs: list[dict]) -> N
         async with slots:
             statements = {n: {"text": r[kind], "hadith_ids": r["hadith_ids"]} for n, r in enumerate(rows, 1)}
             hadiths = store.get_many(list(dict.fromkeys(i for r in rows for i in r["hadith_ids"])))
-            checks = await compare(statements, hadiths, EXPLAIN, llm, store.vocabulary)
+            checks = await compare(statements, hadiths, EXPLAIN, llm, store)
             found = {n: check.problem for n, check in checks.items() if check.problem}
         for n, row in enumerate(rows, start=1):
             counts[f"{row['set']}: {kind} statements"] += 1
