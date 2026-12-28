@@ -110,6 +110,15 @@ async def test_a_model_that_only_refused_is_asked_again_before_giving_up():
     assert [call[0] for call in transport.calls] == ["main"] * 3 + ["backup"] * 3 + ["main"]
 
 
+async def test_one_refusal_to_choose_does_not_give_the_text_to_a_weaker_model():
+    clock = FakeClock()
+    transport = ScriptedTransport(*[ProviderFailure(429)] * 3, GOOD, GOOD)
+    llm = LlmClient(transport, RateLimiter(1000, clock, clock.sleep), ModelChoice("main", "backup"))
+    await ask(llm, "choose_hadiths")
+    await ask(llm, "generate")
+    assert [call[0] for call in transport.calls] == ["main"] * 3 + ["backup", "main"]
+
+
 async def test_a_model_that_answers_in_the_end_need_not_rest():
     """Otherwise the next text would go to the backup alone, and that one may refuse for a minute."""
     clock = FakeClock()
@@ -236,6 +245,30 @@ async def test_when_a_model_hangs_the_next_one_is_asked_too_but_not_for_the_text
     choice = ModelChoice("last", "", by_task={"verify": ("checker", "main")})
     await ask(LlmClient(RefusesThenHangs(), RateLimiter(1000), choice), "verify")
     assert asked == ["checker", "main", "last"]  # not "main" once more
+
+
+async def test_a_model_that_was_silent_is_asked_after_the_others_for_a_while(monkeypatch):
+    monkeypatch.setattr(provider, "OTHER_MODEL_AFTER", 0.05)
+    asked = []
+
+    class Silent:
+        async def complete(self, model, messages, task, options):
+            asked.append(model)
+            await asyncio.sleep(0.3 if model == "careful" else 0)
+            return AIMessage(GOOD)
+
+    choice = ModelChoice("main", "", by_task={"verify": ("careful", "second"), "own_words": ("careful", "second")})
+    llm = LlmClient(Silent(), RateLimiter(1000), choice)
+    for task, models in (("verify", ["careful", "second"]), ("verify", ["second"]), ("own_words", ["careful", "second"])):
+        asked.clear()
+        await ask(llm, task)
+        assert asked == models  # known of one task only
+    monkeypatch.setattr(provider, "SILENT_SECONDS", 0.0)
+    llm = LlmClient(Silent(), RateLimiter(1000), choice)
+    await ask(llm, "verify")
+    asked.clear()
+    await ask(llm, "verify")
+    assert asked == ["careful", "second"]  # its rest is over
 
 
 async def test_slow_timeouts_are_not_retried_and_then_fail_fast():
@@ -371,7 +404,8 @@ def test_load_choice(tmp_path):
     assert load_choice(auto) == ModelChoice("w", "f", {"w": "tool"})
     explicit = Settings(_env_file=None, model_selection_path=path, llm_model="mine", **no_others | {"llm_checking_model": "strict, second"})
     assert load_choice(explicit).primary == "mine" and load_choice(explicit).by_task["verify"] == ("strict", "second")
-    assert load_choice(explicit).by_task["choose_hadiths"] == ("second",)
+    assert load_choice(explicit).by_task["choose_hadiths"] == ("mine", "second")
+    assert load_choice(explicit).by_task["judge_objections"] == ("mine", "second")
 
 
 @pytest.mark.parametrize(
