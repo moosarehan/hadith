@@ -1,20 +1,31 @@
 """Read-only access to canonical hadith records."""
 
 import logging
+import math
+import re
 import sqlite3
 import threading
-from collections.abc import Sequence
+from collections import Counter
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from functools import cached_property
+from itertools import combinations, pairwise
 from pathlib import Path
 
 from app.corpus.citations import Reference
 from app.corpus.grades import is_not_prophetic
 from app.corpus.loader import content_hash
+from app.corpus.normalize import normalize
 from app.db.warm import read_ahead
 from app.retrieval.words import Vocabulary
 
 logger = logging.getLogger(__name__)
+_QUOTED = re.compile(r"""["“«]([^"”»]{8,}?)["”»]""")
+SAID_PAIRS = 24  # so many pairs of words tell which saying it is
+USUAL_PAIR = 60  # hadiths; a pair in more of them tells nothing
+SHORT_REPORT = 60  # words
+# Two sayings of about one length are the same if so much of what is rare in the shorter one stands in the other.
+SAME_WORDS, ENOUGH_WORDS = 0.45, 20.0
 
 
 class IntegrityError(RuntimeError):
@@ -46,6 +57,18 @@ class Hadith:
     grades: tuple[Grade, ...]
     cut_translation: bool = False  # the source's English text ends in the middle of a word
     points_to: str | None = None  # it only says that this hadith was narrated another way; "" if unknown
+
+
+def _said(hadith: Hadith) -> list[tuple[str, str]]:
+    """The pairs of Arabic words inside quotation marks, so without the narrators."""
+    said = [normalize(words, "ar").split() for words in _QUOTED.findall(hadith.text_ar or "")]
+    return list(dict.fromkeys(pair for words in said for pair in pairwise(words)))
+
+
+def _said_words(hadith: Hadith) -> set[str]:
+    """The same words one by one, without an "and" or "so" in front: another narrator tells them in another order."""
+    words = {word for pair in _said(hadith) for word in pair}
+    return {word[1:] if len(word) > 4 and word[0] in "وف" else word for word in words}
 
 
 class HadithStore:
@@ -116,6 +139,82 @@ class HadithStore:
         }
         return [found[hadith_id] for hadith_id in ids if hadith_id in found]
 
+    def same_saying(self, hadith: Hadith) -> list[str]:
+        """How other books put the same words of the Prophet ﷺ into English: whole hadiths, the shortest first.
+
+        One translator writes "more right to be taken care of", and others "more right to property that is near".
+        Reports are compared by the pairs of Arabic words inside quotation marks, not by their narrators.
+        """
+        pairs = [f'"{a} {b}"' for a, b in _said(hadith)][:SAID_PAIRS]
+        shared: Counter[str] = Counter()
+        for pair in pairs:
+            rows = self.connection().execute(
+                "SELECT DISTINCT c.hadith_id FROM fts_ar JOIN chunks c ON c.rowid = fts_ar.rowid"
+                " WHERE fts_ar MATCH ? LIMIT ?",
+                (pair, USUAL_PAIR + 1),
+            ).fetchall()
+            if len(rows) <= USUAL_PAIR:  # otherwise it only says something like "the Messenger of Allah"
+                shared.update(row["hadith_id"] for row in rows)
+        same = [i for i, count in shared.items() if 2 * count >= len(pairs) and i != hadith.hadith_id]
+        texts = {h.text_en for h in self.get_many(same) if h.text_en and h.hadith_id not in self.pointers}
+        short = [text for text in texts - {hadith.text_en} if len(text.split()) <= SHORT_REPORT]
+        return sorted(short, key=lambda text: (len(text.split()), text))[:2]
+
+    def containing(self, hadith_ids: Sequence[str]) -> dict[str, set[str]]:
+        """Hadiths of which one has the saying of the other, perhaps in a long sermon or with a story around it."""
+        said = {h.hadith_id: set(_said(h)) for h in self.get_many(hadith_ids)}
+        same: dict[str, set[str]] = {}
+        for one, other in combinations(said, 2):
+            shared, shorter = len(said[one] & said[other]), min(len(said[one]), len(said[other]))
+            if shorter >= 5 and shared >= 0.6 * shorter or shared >= 10 and shared >= 0.35 * shorter:
+                same.setdefault(one, set()).add(other)
+                same.setdefault(other, set()).add(one)
+        return same
+
+    def retold(self, hadith_ids: Sequence[str]) -> dict[str, set[str]]:
+        """Hadiths that say the same with other words between or in another order.
+
+        "Do not hate, do not envy one another, be brothers" and "do not envy, do not turn away, do not hate one
+        another, be brothers" have few pairs of words in common, but nearly all words that are rare elsewhere.
+        """
+        said = {h.hadith_id: _said_words(h) for h in self.get_many(hadith_ids)}
+        weight = self._rareness(set().union(*said.values()))
+        same: dict[str, set[str]] = {}
+        for one, other in combinations(said, 2):
+            shorter, longer = sorted((said[one], said[other]), key=len)
+            if len(longer) > 2 * len(shorter):
+                continue  # a sermon has many sides, and only one of them is this saying
+            shared = sum(weight[word] for word in shorter & longer)
+            if shared >= ENOUGH_WORDS and shared >= SAME_WORDS * sum(weight[word] for word in shorter):
+                same.setdefault(one, set()).add(other)
+                same.setdefault(other, set()).add(one)
+        return same
+
+    def _rareness(self, words: Collection[str]) -> dict[str, float]:
+        """High for a word that few hadiths have, near 0 for one that most have."""
+        db = self.connection()
+        db.execute("CREATE VIRTUAL TABLE IF NOT EXISTS temp.arabic_words USING fts5vocab(main, fts_ar, row)")
+        total = db.execute("SELECT COUNT(*) FROM hadiths").fetchone()[0]
+        found: dict[str, float] = {}
+        for word in words:
+            row = db.execute(
+                "SELECT SUM(doc) FROM temp.arabic_words WHERE term IN (?, ?, ?)", (word, f"و{word}", f"ف{word}")
+            ).fetchone()
+            found[word] = max(0.0, math.log(total / (1 + (row[0] or 0))))
+        return found
+
+    def translated_elsewhere(self, hadiths: Sequence[Hadith]) -> dict[str, list[str]]:
+        return {hadith.hadith_id: self.same_saying(hadith) for hadith in hadiths}
+
+    def authenticity(self, hadith_ids: Sequence[str]) -> dict[str, str]:
+        """From an index alone, since reading many whole hadiths takes seconds on a slow disk."""
+        marks = ",".join("?" * len(hadith_ids))
+        rows = self.connection().execute(
+            f"SELECT hadith_id, authenticity FROM hadiths INDEXED BY idx_filters WHERE hadith_id IN ({marks})",
+            list(hadith_ids),
+        )
+        return {row["hadith_id"]: row["authenticity"] for row in rows}
+
     def find_ids(self, reference: Reference) -> list[str]:
         """Exact lookup. Without a letter, a Muslim number returns every variant."""
         query = "SELECT hadith_id FROM hadiths WHERE collection = ? AND citation_base = ?"
@@ -141,7 +240,7 @@ class HadithStore:
         )
         return row.fetchone()[0]
 
-    def search_chunks(self, hadith_ids: Sequence[str]) -> list[tuple[str, str]]:
+    def search_chunks(self, hadith_ids: Sequence[str], lang: str | None = None) -> list[tuple[str, str]]:
         """(hadith_id, search_text) in the given id order. For ranking only, never displayed."""
         marks = ",".join("?" * len(hadith_ids))
         rows = self.connection().execute(
@@ -156,6 +255,7 @@ class HadithStore:
             (hadith_id, row["search_text"])
             for hadith_id in hadith_ids
             for row in by_id.get(hadith_id, [])
+            if lang in (None, row["lang"])
         ]
 
     def comparison_texts(self, hadith_ids: Sequence[str]) -> dict[str, str]:
