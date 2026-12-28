@@ -128,6 +128,10 @@ def _listed(word: str) -> str:
     return listed.get(word) or once(word) or _inflected(word, stems=once)
 
 
+def is_listed(word: str) -> bool:
+    return bool(_listed(_letters(word)))
+
+
 @lru_cache(maxsize=4096)
 def spell(word: str) -> str:
     """One Urdu word in Latin letters. Only a word that no list knows is spelled letter by letter."""
@@ -157,6 +161,8 @@ def letter_by_letter(word: str) -> str:
             sound = "y" if letter == "ی" else "w"
         elif letter == "ی" and after:
             sound = "ee"
+        elif letter == "ئ" and before == "ا" and after and after[0] not in "اویےؤ":
+            sound = "i"  # خائن is "khain": without it a betrayer is called Khan
         else:
             sound = _PLAIN.get(letter, letter if letter.isascii() else "")
         text += sound
