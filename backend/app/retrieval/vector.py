@@ -46,6 +46,10 @@ class VectorSearch(Protocol):
         self, vector: list[float], lang: str, filters: SearchFilters, limit: int
     ) -> list[str]: ...
 
+    def alike(self, hadith_ids: Sequence[str], threshold: float) -> dict[str, set[str]]:
+        """For each hadith those of the others whose English text means the same."""
+        ...
+
 
 class VectorIndex:
     available = True
@@ -57,6 +61,10 @@ class VectorIndex:
 
     def warm_up(self) -> None:
         """A Qdrant server looks after its own memory."""
+
+    def alike(self, hadith_ids: Sequence[str], threshold: float) -> dict[str, set[str]]:
+        """The vectors are on the server, so only the Arabic words are compared."""
+        return {}
 
     async def ensure_collection(self) -> None:
         if not await self._client.collection_exists(self.name):
