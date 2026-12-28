@@ -156,11 +156,11 @@ def hadith_notices(hadith: Hadith) -> list[str]:
     return notices
 
 
-def source_rank(hadith: Hadith) -> int:
+def source_rank(authenticity: str) -> int:
     """0 for Bukhari and Muslim, 1 for a sound report of another book, 2 for all others."""
-    if hadith.authenticity == "sahih_by_collection":
+    if authenticity == "sahih_by_collection":
         return 0
-    return 1 if hadith.authenticity in _STRONG else 2
+    return 1 if authenticity in _STRONG else 2
 
 
 def rests_only_on_weak(hadiths: Sequence[Hadith]) -> bool:
