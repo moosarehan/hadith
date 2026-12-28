@@ -4,13 +4,17 @@ from collections.abc import Callable, Sequence
 from contextlib import suppress
 from functools import partial
 
-from app.db.hadith_store import Hadith
+from app.db.hadith_store import Hadith, HadithStore
 from app.errors import AppError
-from app.graph.evidence import for_prompt
+from app.graph.evidence import for_prompt, reasons
+from app.graph.intent import asks_why
 from app.graph.state import ChatState, GraphDeps, asked, is_ruling
 from app.language import LANGUAGE_NAMES, foreign_words, in_urdu_letters, with_own_letters, written_language
 from app.llm.provider import StructuredOutputError
-from app.llm.schemas import MOST_STEPS, Draft, Explanation, HardWord, LongExplanation, OwnWords, Repairs, Step
+from app.llm.schemas import (
+    MOST_STEPS, Answer, Draft, Explanation, HardWord, LongExplanation, OwnWords, Picture, PointedAnswer, Repairs, Step,
+)
+from app.romanize import is_listed
 
 _BROKEN_JSON = re.compile(r"""["'\s]*[}\]][\s,{}\[\]"']*$""")  # the model closed the wrong bracket
 # "..., references: [bukhari:3188, muslim:4538]." The website shows the hadiths beside each statement anyway.
@@ -26,6 +30,20 @@ _STRETCH = re.compile(r"\s*(?:\d+\s*[-–]\s*)?(\d+)\s*:\s*")  # "2-17: An angel
 _SENTENCE = re.compile(r"(?<=[.۔।!?؟])\s+")
 # "May Allah be pleased with him" is no word that a reader looks up.
 _BLESSING = re.compile(r"ﷺ|رضی اللہ|علیہ السلام|علیہا السلام|علیہ وسلم|रज़ि|रज़ि|अलैहि|peace be upon|pleased with", re.IGNORECASE)
+# Said by code, since the writer liked to tell the hadith again as its own reason, or made one up.
+NO_REASON = {
+    "en": "The hadith does not state the reason in so many words.",
+    "ur": "حدیث میں اس کی وجہ صاف لفظوں میں نہیں بتائی گئی۔",
+    "hi": "हदीस में इसकी वजह साफ़ लफ़्ज़ों में नहीं बताई गई।",
+    "ar": "لم يذكر الحديث السبب صراحة.",
+}
+# The writer often says the same once more. "It does not say why, but ..." goes on with something new and stays.
+_SAYS_IT_TOO = re.compile(
+    r"نہیں (?:بتا|بیان|دی گئ)|नहीं (?:बता|बयान|दी गई)|\b(?:not|n't) (?:say|state|tell|give|mention|explain)\b|\bلم (?:يذكر|يبين|يوضح)",
+    re.IGNORECASE,
+)
+_WHY = re.compile(r"\b(?:کیوں|وجہ|why|reason|لماذا|سبب|السبب)\b|क्यों|वजह|कारण", re.IGNORECASE)
+_BUT = re.compile(r"\b(?:بلکہ|لیکن|مگر|but|only|بل|لكن)\b|बल्कि|लेकिन|मगर", re.IGNORECASE)
 MEANS = {
     "en": "\"{word}\" means {meaning}",
     "ur": "{word} کا مطلب ہے {meaning}",
@@ -33,6 +51,10 @@ MEANS = {
     "ar": "ومعنى {word}: {meaning}",
 }
 # A statement that begins like this speaks of somebody whom the one before it named.
+# "He swallows it is is". Only words that are never said twice on purpose, as in بار بار (again and again).
+_TWICE = re.compile(
+    r"(?<!\w)(ہے|ہیں|کہ|کا|کی|کے|کو|نے|سے|تھا|تھی|تھے|है|हैं|कि|का|की|के|को|ने|से|the|is|of|and|to|a)(?:\s+\1)+(?!\w)", re.IGNORECASE
+)
 _GOES_ON = re.compile(
     r"(?:(?:then|when|after|and|پھر|جب|تو|اور|फिर|जब|और)\s+)?"
     r"(?:he|she|they|him|his|her|their|وہ|انہوں|انھوں|اسے|انہیں|انھیں|اس نے|ان سے|ان کو"
@@ -43,6 +65,7 @@ _GOES_ON = re.compile(
 _DAUGHTER = re.compile(
     r"\b(فاطمہ|زینب|صفیہ|حفصہ|میمونہ|عائشہ|خولہ|حمنہ|سودہ|ضباعہ|سہلہ|سبیعہ|خدیجہ|ام \w+) بن\b(?! ام\b)"
 )
+_URDU_WORD = re.compile(r"(?<![\w\u0900-\u097f])[\u0621-\u06d3]+(?![\w\u0900-\u097f])")  # not a part of a word
 SLIPS = 3  # words of another language in one statement
 MOST_PARTS = 6  # statements of an explanation
 # A story of so many words is told in steps. Without them the model wrote forty short sentences in a row,
@@ -54,6 +77,23 @@ COMMON = 100  # an Urdu word that so many hadiths have, such as sin, sword or or
 SAME_EVENT = 0.6
 SAID_ALREADY = 0.75  # so much of the first step's words in the opening means that it repeats it
 NEAR_THE_END = 1  # the last scene is sometimes only a remark
+# The share of an explanation's words that do not stand in the translation. Of 45 explanations in Urdu, those with less
+# only told the hadith again.
+NEW_WORDS = {"ur": 0.13, "en": 0.3}
+_TOLD_AGAIN = (
+    "This only tells the hadith again, and the reader has just read it. Keep who says what in one short statement."
+    " Then say in one or two more what is meant: put everyday words in the place of its words, and tell what every"
+    ' picture or figure of speech stands for, such as "the upper hand is better than the lower one" = "it is better to'
+    ' give than to ask others". Add no rule, event, promise or story that is not in it, and'
+    ' no second name for a word that every child knows. Where it is about Paradise or Hell, say what can bring a person'
+    ' there, not that he will surely go there.'
+)
+_LOOK_AGAIN = (
+    "You say that the hadith does not tell why. Read the places in reasons again. If it promises or threatens this for"
+    ' a deed or for a kind of person, then that deed is why: "he was forgiven because he took a thorny branch off the'
+    ' road". Then told is true, not_told is empty, and the first statement says it with "because". Only if all these'
+    " places are about something else, answer as before."
+)
 SCHEMAS = {"explain": Explanation, "explain_long": LongExplanation}
 SAID_BEFORE = 0.9  # so much of a statement's words in another one means that it says nothing new
 
@@ -76,7 +116,7 @@ async def generate(state: ChatState, deps: GraphDeps) -> dict:
         "used_ids": list(dict.fromkeys(state["used_ids"] + used)),
         "regeneration_count": state["regeneration_count"] + bool(earlier),
     }
-    if write is _repair and len(draft) < len(state["draft"]):
+    if write is _repair and len(draft) < sum(not s.get("extra") for s in state["draft"]):
         update["notices"] = [*state["notices"], "partly_verified"]
     return update
 
@@ -121,14 +161,22 @@ def chances(state: ChatState, limit: int, only_some: bool) -> int:
     return limit + (only_some and _task(state, state["particular"]) == "explain")
 
 
+def _shape(task: str, particular: bool) -> type[Draft]:
+    if task != "generate":
+        return SCHEMAS.get(task, Draft)
+    return PointedAnswer if particular else Answer
+
+
 async def _write(state: ChatState, deps: GraphDeps) -> list[dict]:
     hadiths = await asyncio.to_thread(deps.store.get_many, state["evidence_ids"])
     language = written_language(state["language"])
     data = about(state) | {
         "answer_language": LANGUAGE_NAMES[language],
-        "hadiths": for_prompt(hadiths),
+        "hadiths": for_prompt(hadiths, await asyncio.to_thread(deps.store.translated_elsewhere, hadiths)),
     }
     task = _task(state, data["particular_question"])
+    if data["particular_question"] and asks_why(state["question"]):
+        data["reasons"] = [place for h in hadiths for place in reasons(h)]
     if task == "explain" and (longest := max(map(_length, hadiths))) > LONG:
         task = "explain_long"
         data["most_steps"] = MOST_STEPS if longest > VERY_LONG else MOST_PARTS
@@ -142,12 +190,15 @@ async def _write(state: ChatState, deps: GraphDeps) -> list[dict]:
         ]
         data["feedback"] = state["verification"]["feedback"]
     try:
-        draft = await deps.llm.structured(task, data, SCHEMAS.get(task, Draft))
+        draft = await deps.llm.structured(task, data, _shape(task, data["particular_question"]))
         problem, told = "", []
         if isinstance(draft, LongExplanation):
             problem, told = _missing(draft, language, longest), [draft.opening, *(s.text for s in draft.steps)]
         elif isinstance(draft, Explanation):
-            problem, told = _still_hard(draft), [s.text for s in draft.statements]
+            problem = _still_hard(draft) or await asyncio.to_thread(_only_told_again, draft, hadiths, language, deps.store)
+            told = [s.text for s in draft.statements]
+        elif isinstance(draft, PointedAnswer) and not draft.told and data.get("reasons"):
+            problem, told = _LOOK_AGAIN, [s.text for s in draft.statements]
         if problem:
             again = {"previous_statements": [{"text": text} for text in told], "feedback": problem}
             with suppress(AppError):  # then the first one is better than none
@@ -160,6 +211,15 @@ async def _write(state: ChatState, deps: GraphDeps) -> list[dict]:
         statements = _paragraphs(_in_order(draft, hadiths))
     else:
         statements = [{"text": s.text, "hadith_ids": s.hadith_ids} for s in draft.statements]
+        if statements and isinstance(draft, PointedAnswer):
+            everywhere = {"hadith_ids": list(state["evidence_ids"])}
+            if data.get("reasons") == []:
+                new = [s for s in statements if not _only_denies(s["text"])]
+                statements = [everywhere | {"text": NO_REASON[language], "checked": True}, *new]
+            elif not draft.told and draft.not_told.strip():
+                statements.insert(0, everywhere | {"text": draft.not_told.strip()})
+        if isinstance(draft, Explanation):
+            statements = _with_pictures(statements, draft.pictures, state["evidence_ids"])
     if isinstance(draft, LongExplanation | Explanation):
         words = await asyncio.to_thread(lambda: deps.store.vocabulary)
         count = partial(words.count, lang="ur") if language == "ur" else lambda word: 0
@@ -168,6 +228,27 @@ async def _write(state: ChatState, deps: GraphDeps) -> list[dict]:
     texts = await _tidy(texts, language, state, deps)
     written = [s | {"text": text} for s, text in zip(statements, texts, strict=True)]
     return _joined(written, data.get("most_steps", MOST_PARTS)) if task in SCHEMAS else written
+
+
+def _only_denies(text: str) -> bool:
+    return bool(_SAYS_IT_TOO.search(text) and _WHY.search(text)) and not _BUT.search(text)
+
+
+def _with_pictures(statements: list[dict], pictures: Sequence[Picture], known: Sequence[str]) -> list[dict]:
+    """What the figures of speech mean behind the statements, and for the checker how the writer takes them."""
+    statements = list(statements)
+    for row in pictures:
+        text = row.in_easy_words.strip()
+        said = " ".join(s["text"] for s in statements)
+        if text and row.hadith_id in known and not _repeats(text, said):
+            last = max((n for n, s in enumerate(statements) if row.hadith_id in s["hadith_ids"]), default=len(statements))
+            statements.insert(last + 1, {"text": text, "hadith_ids": [row.hadith_id]})
+    return [
+        s | {"pictures": taken}
+        if (taken := [f"{p.picture} = {p.stands_for}" for p in pictures if p.hadith_id in s["hadith_ids"]])
+        else s
+        for s in statements
+    ]
 
 
 def _with_meanings(
@@ -222,6 +303,24 @@ def _still_hard(draft: Explanation) -> str:
         f" {', '.join(rows)}. In the statements, put an everyday word or a short description in their place"
         " wherever they stand, and leave them out of hard_words."
     )
+
+
+def _only_told_again(draft: Explanation, hadiths: Sequence[Hadith], language: str, store: HadithStore) -> str:
+    """What the writer has to do again if the reader learns nothing that the translation above does not say."""
+    if any(p.in_easy_words.strip() for p in draft.pictures):
+        return ""
+    text = " ".join(s.text for s in draft.statements)
+    words = {word for word in re.findall(r"\w+", text.casefold()) if len(word) > 2}
+    if len(draft.statements) < 1 + len(hadiths):  # a single sentence only repeats
+        return _TOLD_AGAIN
+    if language == "ur":
+        new = len(store.vocabulary.new_words(text, (h.text_ur for h in hadiths))) / max(1, len(words))
+    elif language == "en":
+        there = {word for h in hadiths for word in re.findall(r"\w+", (h.text_en or "").casefold())}
+        new = len(words - there) / max(1, len(words))
+    else:
+        return ""  # the reader sees no translation in this language
+    return _TOLD_AGAIN if new < NEW_WORDS[language] else ""
 
 
 def _missing(story: LongExplanation, language: str, words: int) -> str:
@@ -389,7 +488,7 @@ async def _repair(state: ChatState, deps: GraphDeps) -> list[dict]:
             for n, s in failed.items()
         ],
         "other_statements": [s["text"] for s in draft if s.get("checked")],
-        "hadiths": for_prompt(hadiths),
+        "hadiths": for_prompt(hadiths, await asyncio.to_thread(deps.store.translated_elsewhere, hadiths)),
     }
     data["statements"] = [row for row in data["statements"] if row["statement"] not in shorter]
     try:
@@ -399,11 +498,17 @@ async def _repair(state: ChatState, deps: GraphDeps) -> list[dict]:
     repaired = [s for s in result.statements if s.statement in failed and s.statement not in shorter]
     texts = await _tidy([s.text for s in repaired], language, state, deps)
     new = {
-        s.statement: {"text": text, "hadith_ids": s.hadith_ids} for s, text in zip(repaired, texts, strict=True)
+        s.statement: _extra(failed[s.statement]) | {"text": text, "hadith_ids": s.hadith_ids}
+        for s, text in zip(repaired, texts, strict=True)
     }
-    new |= {n: {"text": text, "hadith_ids": failed[n]["hadith_ids"]} for n, text in shorter.items()}
+    new |= {n: _extra(failed[n]) | {"text": text, "hadith_ids": failed[n]["hadith_ids"]} for n, text in shorter.items()}
     kept = {n: s for n, s in enumerate(draft, start=1) if s.get("checked")} | new
     return [kept[n] for n in sorted(kept)]
+
+
+def _extra(statement: dict) -> dict:
+    """What a statement that is written again keeps, see app.graph.nodes.verify and app.graph.compare."""
+    return {key: statement[key] for key in ("extra", "pictures") if statement.get(key)}
 
 
 def _without_references(text: str, hadiths: Sequence[Hadith]) -> str:
@@ -426,15 +531,20 @@ async def _tidy(texts: list[str], language: str, state: ChatState, deps: GraphDe
 
 def _ended(text: str, language: str) -> str:
     """Sometimes a statement ends with a comma, as if another one followed."""
-    text = _BROKEN_JSON.sub("", text)
+    text = _TWICE.sub(r"\1", _BROKEN_JSON.sub("", text))
     whole = text.rstrip(" ،,؛;")
     return whole if whole == text else whole + _FULL_STOP.get(language, ".")
 
 
 async def _in_own_words(texts: list[str], language: str, question: str, deps: GraphDeps) -> list[str]:
-    """Now and then a Hindi, Korean or English word slips into an Urdu sentence. The sentence is right apart
-    from that, so only the word is replaced. The check of the whole statement comes afterwards."""
-    found = {n: words for n, text in enumerate(texts) if (words := foreign_words(text, language, question))}
+    """Now and then a Hindi, Korean or English word slips into an Urdu sentence, or an Arabic one that no Urdu
+    reader knows (متحاب). The sentence is right apart from that, so only the word is replaced. The check of the
+    whole statement comes afterwards."""
+    strange = await asyncio.to_thread(_strange_words, texts, question, deps) if language == "ur" else [[] for _ in texts]
+    found = {
+        n: words for n, text in enumerate(texts)
+        if (words := list(dict.fromkeys(foreign_words(text, language, question) + strange[n])))
+    }  # fmt: skip
     # A text that is mostly in another language has to be written again.
     found = {n: words for n, words in found.items() if len(words) <= SLIPS}
     if not found:
@@ -453,6 +563,21 @@ async def _in_own_words(texts: list[str], language: str, question: str, deps: Gr
         given = {row.word: row.own.strip() for row in result.words if row.own.strip()}
         own |= {word: new for word, new in given.items() if not foreign_words(new, language)}
     return [_replaced(text, own, found[n]) if n in found else text for n, text in enumerate(texts)]
+
+
+def _strange_words(texts: list[str], question: str, deps: GraphDeps) -> list[list[str]]:
+    """Words that stand in no Urdu hadith translation and not in the list of Urdu words either.
+
+    In 307 sentences of earlier answers these were 14 words, and all but one were slips such as "report".
+    """
+    known = deps.store.vocabulary
+    return [
+        [
+            word for word in dict.fromkeys(_URDU_WORD.findall(text))
+            if word not in question and not word.startswith("ال") and not known.count(word, "ur") and not is_listed(word)
+        ]
+        for text in texts
+    ]  # fmt: skip
 
 
 async def _spelled_in_hindi(found: dict[int, list[str]], deps: GraphDeps) -> dict[str, str]:
