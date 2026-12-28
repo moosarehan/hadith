@@ -123,7 +123,7 @@ class FakeLlm:
 
     def explain_long(self, data):
         numbers = range(1, data["most_steps"])
-        steps = [{"scene": n, "hadith_id": data["hadiths"][0]["id"], "text": f"Step {n} is told."} for n in numbers]
+        steps = [{"scenes": f"{n}", "hadith_id": data["hadiths"][0]["id"], "text": f"Step {n} is told."} for n in numbers]
         return LongExplanation.model_validate({"opening": "Step 0 is told.", "steps": steps[::-1]})
 
     def repair(self, data):
@@ -474,7 +474,7 @@ async def test_a_long_story_in_the_wrong_language_is_written_again(make, monkeyp
     monkeypatch.setattr(writing, "LONG", 3)
     def story(text):
         return LongExplanation.model_validate({
-            "opening": text, "steps": [{"scene": 1, "hadith_id": "bukhari:2", "text": text}]
+            "opening": text, "steps": [{"scenes": "1", "hadith_id": "bukhari:2", "text": text}]
         })  # fmt: skip
 
     drafts = [story("He told them all about the revelation."), story("انہوں نے وحی کا حال بتایا۔")]
@@ -485,28 +485,130 @@ async def test_a_long_story_in_the_wrong_language_is_written_again(make, monkeyp
     assert "Urdu" in second["feedback"]
 
 
-async def test_a_long_story_without_its_end_is_written_again(make, monkeypatch):
-    monkeypatch.setattr(writing, "LONG", 3)
-    scenes = [f"{n}. Scene {n}." for n in range(1, 11)]
-    def story(*told):
-        steps = [{"scene": n, "hadith_id": "bukhari:2", "text": f"Event {n} is told."} for n in told]
-        return LongExplanation.model_validate({"scenes": scenes, "opening": "It is about him.", "steps": steps})
+def long_story(chapters, told, scenes=10, **more):
+    return LongExplanation.model_validate({
+        "scenes": [f"{n}. Scene {n}." for n in range(1, scenes + 1)], "chapters": chapters, "opening": "It is about him.",
+        "steps": [
+            {"scenes": chapters[n - 1].split(":")[0], "hadith_id": "bukhari:2", "text": f"Part {n} is told."} for n in told
+        ], **more,
+    })  # fmt: skip
 
-    h = make(llm=FakeLlm(explain_long=[story(1, 2, 3), story(1, 5, 10)]))
+
+async def test_a_chapter_that_was_forgotten_is_told_by_itself(make, monkeypatch):
+    monkeypatch.setattr(writing, "LONG", 3)
+    chapters = ["1-3: He came.", "4-6: He was healed.", "7-10: He refused."]
+    told = Repairs.model_validate({"statements": [{"statement": 6, "text": "The man became well.", "hadith_ids": ["bukhari:2"]}]})
+    h = make(llm=FakeLlm(explain_long=long_story(chapters, (1, 3)), repair=told))
     reply = await h.ask("explain bukhari 2")
-    assert [s.text for s in reply.answer][-1] == "Event 10 is told."
-    assert "10. Scene 10." in h.llm.given("explain_long")[1]["feedback"]
-    # A story that is told to its end is written once.
-    h = make(llm=FakeLlm(explain_long=story(1, 9)))
+    assert [s.text for s in reply.answer] == [
+        "It is about him.", "Part 1 is told.", "The man became well.", "Part 3 is told.",
+    ]  # fmt: skip
+    (asked,) = h.llm.given("repair")
+    assert [(s["statement"], s["text"]) for s in asked["statements"]] == [(6, "He was healed.")]
+    # A story of which every chapter is told needs no second request.
+    h = make(llm=FakeLlm(explain_long=long_story(chapters, (1, 2, 3))))
     await h.ask("explain bukhari 2")
-    assert len(h.llm.given("explain_long")) == 1
+    assert h.llm.tasks().count("explain_long") == 1
+    assert "repair" not in h.llm.tasks()
+
+
+async def test_a_step_of_a_story_is_repaired_twice(make, monkeypatch):
+    monkeypatch.setattr(writing, "LONG", 3)
+    def better(text):
+        return Repairs.model_validate({"statements": [{"statement": 3, "text": text, "hadith_ids": ["bukhari:2"]}]})
+
+    story = long_story(["1-5: He came.", "6-10: He left."], (1, 2))
+    failed = verdict("right", "right", "changed")
+    checks = [failed, failed, verdict("right", "right", "right")]
+    h = make(llm=FakeLlm(explain_long=story, verify=checks, repair=[better("The man went out."), better("The man left.")]))
+    reply = await h.ask("explain bukhari 2")
+    assert [s.text for s in reply.answer] == ["It is about him.", "Part 1 is told.", "The man left."]
+    first, second = h.llm.given("repair")
+    assert "tried before" in second["statements"][0]["problem"]
+    assert "tried before" not in first["statements"][0]["problem"]
+    # What still fails then is left out, and the user is told so.
+    h = make(llm=FakeLlm(explain_long=story, verify=failed, repair=better("The man went out.")))
+    reply = await h.ask("explain bukhari 2")
+    assert len(reply.answer) == 2
+    assert len(h.llm.given("repair")) == 2
+
+
+def test_scenes_after_the_last_chapter_become_one_more():
+    assert writing._chapters(long_story(["1-3: He came.", "4–6: He left."], (1, 2), scenes=8)) == {
+        3: "He came.", 6: "He left.", 8: "7. Scene 7. 8. Scene 8.",
+    }  # fmt: skip
+    assert writing._chapters(long_story(["1: He came.", "2-7: He left."], (1, 2), scenes=8)) == {1: "He came.", 7: "He left."}
+
+
+def test_a_miscounted_last_chapter_stays_the_last_one():
+    story = long_story(["1-2: He came.", "3: Allah was pleased with the blind man."], (1, 2), scenes=3)
+    story.scenes += ["4. The bald man refused.", "5. The angel said that Allah was pleased with the blind man."]
+    assert writing._chapters(story) == {
+        2: "He came.", 4: "4. The bald man refused.", 5: "Allah was pleased with the blind man.",
+    }  # fmt: skip
+    assert [step.scenes for step in story.steps] == ["1-2", "5"]
+
+
+async def test_a_story_with_too_few_scenes_is_written_again(make, monkeypatch):
+    monkeypatch.setattr(writing, "LONG", 3)
+    monkeypatch.setattr(writing, "WORDS_OF_A_SCENE", 2)
+    h = make(llm=FakeLlm(explain_long=[long_story(["1: He came."], (1,), scenes=1), long_story(["1-10: He came."], (1,))]))
+    await h.ask("explain bukhari 2")
+    assert "too short" in h.llm.given("explain_long")[1]["feedback"]
+
+
+async def test_a_hard_word_of_a_story_is_explained(make, monkeypatch):
+    monkeypatch.setattr(writing, "LONG", 3)
+    words = [{"word": "part", "meaning": "one piece of the whole story"}]
+    h = make(llm=FakeLlm(explain_long=long_story(["1-10: He came."], (1,), hard_words=words)))
+    reply = await h.ask("explain bukhari 2")
+    assert reply.answer[1].text == 'Part 1 is told. "Part" means one piece of the whole story.'
+
+
+def test_a_meaning_that_the_check_rejects_is_left_out():
+    text = "اس کے بہت سے حقوق ہیں۔ حقوق کا مطلب ہے واجب رقم۔ وہ چلا گیا۔"
+    row = {"text": text, "problem": "It explains حقوق as money."}
+    assert writing._without_meaning(row, "ur") == "اس کے بہت سے حقوق ہیں۔ وہ چلا گیا۔"
+    assert writing._without_meaning(row | {"problem": "He did not leave."}, "ur") == text
+
+
+def test_a_story_does_not_become_one_paragraph():
+    parts = [{"text": text, "hadith_ids": ["bukhari:1"]} for text in ("A man came. " * 10, "He sat. " * 10, "He left. " * 20)]
+    assert [s["text"][:7] for s in writing._joined(parts)] == ["A man c", "He left"]
+
+
+def test_a_long_statement_becomes_several_paragraphs():
+    text = " ".join(f"The man saw thing number {n} on his way through the dark night." for n in range(12))
+    parts = writing._paragraphs([{"text": "It is about him.", "hadith_ids": ["bukhari:1"]}, {"text": text, "hadith_ids": ["bukhari:1"]}])
+    assert len(parts) == 4
+    assert all(len(s["text"]) <= writing.LONG_PART and s["hadith_ids"] == ["bukhari:1"] for s in parts)
+    assert " ".join(s["text"] for s in parts[1:]) == text
+
+
+def test_words_of_respect_get_no_meaning():
+    draft = explained("عائشہ رضی اللہ عنہا نے یہ بتایا۔", words={"رضی اللہ عنہا": "اللہ ان سے خوش ہو"})
+    assert with_meanings(draft, "ur", lambda word: 0)[0]["text"] == "عائشہ رضی اللہ عنہا نے یہ بتایا۔"
+
+
+def test_two_persons_of_a_story_who_do_the_same_are_both_told():
+    text = "The angel came to the {} in his old shape and asked him for a camel, but he said that he owned nothing at all."
+    parts = [{"text": text.format(who), "hadith_ids": ["bukhari:1"]} for who in ("leper", "gardener", "gardener")]
+    assert len(writing._without_repeats(parts)) == 1
+    assert [s["text"] for s in writing._without_repeats(parts, 1)] == [text.format("leper"), text.format("gardener")]
+
+
+def test_a_step_with_an_unknown_id_belongs_to_the_long_hadith(store):
+    story = LongExplanation.model_validate({
+        "opening": "opening", "steps": [{"hadith_id": "bukhari:4", "scenes": "1-3", "text": "told"}]
+    })  # fmt: skip
+    assert writing._in_order(story, store.get_many(["bukhari:1"]))[1]["hadith_ids"] == ["bukhari:1"]
 
 
 def test_the_steps_of_a_story_stand_in_the_order_of_the_hadith(store):
     short, long = store.get_many(["bukhari:2"])[0], replace(store.get_many(["bukhari:1"])[0], text_en=LONG_TEXT)
     steps = [("bukhari:1", 9), ("bukhari:2", 0), ("bukhari:1", 0), ("bukhari:1", 2)]
     story = LongExplanation.model_validate({
-        "opening": "opening", "steps": [{"hadith_id": i, "scene": n, "text": f"{i} {n}"} for i, n in steps]
+        "opening": "opening", "steps": [{"hadith_id": i, "scenes": f"{n}", "text": f"{i} {n}"} for i, n in steps]
     })  # fmt: skip
     told = writing._in_order(story, [short, long])
     assert [s["text"] for s in told] == ["opening", "bukhari:1 2", "bukhari:1 9", "bukhari:2 0"]
@@ -518,7 +620,7 @@ def test_the_first_step_does_not_repeat_the_opening(store):
     first, second = "لوگوں نے عائشہ رضی اللہ عنہا کے خلاف جھوٹی کہانی بنائی۔", "وہ بیمار ہو گئیں۔"
     story = LongExplanation.model_validate({
         "opening": "لوگوں نے عائشہ رضی اللہ عنہا کے خلاف جھوٹی باتیں پھیلائیں اور اللہ نے ان کی براءت بتائی۔",
-        "steps": [{"hadith_id": "bukhari:1", "scene": n, "text": t} for n, t in ((1, first), (4, second))],
+        "steps": [{"hadith_id": "bukhari:1", "scenes": f"{n}", "text": t} for n, t in ((1, first), (4, second))],
     })  # fmt: skip
     assert [s["text"] for s in writing._in_order(story, hadiths)] == [story.opening, second]
 
@@ -563,6 +665,11 @@ def explained(*texts, words):
     })  # fmt: skip
 
 
+def with_meanings(draft, language, count):
+    statements = [{"text": s.text, "hadith_ids": s.hadith_ids} for s in draft.statements]
+    return writing._with_meanings(statements, draft.hard_words, language, count)
+
+
 def test_a_hard_word_is_explained_where_it_first_comes():
     count = {"گناہ": 688}.get
     known = lambda word: count(word, 0)  # noqa: E731
@@ -570,19 +677,19 @@ def test_a_hard_word_is_explained_where_it_first_comes():
         "وہ یتیم کی کفالت کرتا ہے", "کفالت بڑا کام ہے، گناہ نہیں۔",
         words={"کفالت": "بچے کی دیکھ بھال کرنا", "گناہ": "برا کام", "بہتان": "جھوٹا الزام"},
     )  # fmt: skip
-    assert [s["text"] for s in writing._with_meanings(draft, "ur", known)] == [
+    assert [s["text"] for s in with_meanings(draft, "ur", known)] == [
         "وہ یتیم کی کفالت کرتا ہے۔ کفالت کا مطلب ہے بچے کی دیکھ بھال کرنا۔",
         "کفالت بڑا کام ہے، گناہ نہیں۔",  # everybody knows this one, and the third word is in no sentence
     ]
     # A meaning that uses the word itself, or another script, explains nothing.
     bad = explained("He slandered him.", words={"slandered": "to say slandered things", "him": "وہ"})
-    assert writing._with_meanings(bad, "en", lambda word: 0)[0]["text"] == "He slandered him."
+    assert with_meanings(bad, "en", lambda word: 0)[0]["text"] == "He slandered him."
     twice = explained("ایک دغاباز آیا۔", "یہ دغابازی ہے۔", words={"دغاباز": "دھوکا دینے والا", "دغابازی": "دھوکا دینا"})
-    assert writing._with_meanings(twice, "ur", known)[1]["text"] == "یہ دغابازی ہے۔"
+    assert with_meanings(twice, "ur", known)[1]["text"] == "یہ دغابازی ہے۔"
     told = explained("غیبت ایسی بات کہنا ہے جو اسے بری لگے۔", words={"غیبت": "ایسی بات کہنا جو اسے بری لگے"})
-    assert writing._with_meanings(told, "ur", known)[0]["text"] == "غیبت ایسی بات کہنا ہے جو اسے بری لگے۔"
+    assert with_meanings(told, "ur", known)[0]["text"] == "غیبت ایسی بات کہنا ہے جو اسے بری لگے۔"
     good = explained("This is Slander.", words={"slander": "to say false things about somebody"})
-    text = writing._with_meanings(good, "en", lambda word: 0)[0]["text"]
+    text = with_meanings(good, "en", lambda word: 0)[0]["text"]
     assert text == 'This is Slander. "Slander" means to say false things about somebody.'
 
 
@@ -595,7 +702,7 @@ async def test_a_word_explained_by_itself_is_written_again(make):
     reply = await make(llm=llm).ask("بخاری 2 سمجھائیں")
     assert reply.answer[0].text == "ہر دھوکا دینے والے کا جھنڈا ہوگا۔"
     assert "دغاباز" in llm.given("explain")[1]["feedback"]
-    assert not writing._still_hard(explained("یہ کفالت ہے۔", words={"کفالت": "بچے کی دیکھ بھال کرنا"}), "ur")
+    assert not writing._still_hard(explained("یہ کفالت ہے۔", words={"کفالت": "بچے کی دیکھ بھال کرنا"}))
 
 
 async def test_an_explanation_with_meanings_reaches_the_user(make):
