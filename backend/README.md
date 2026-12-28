@@ -161,10 +161,10 @@ With a server running, `scripts/smoke_server.py` exercises it over HTTP.
   the question. If only one to three words slipped in, code puts Hindi letters into Urdu ones, a second model
   gives the right word for the rest, and the sentence is then checked like every other.
 - An explanation has at most six parts, so checking it takes few requests. For a hadith of more than 250 words the
-  model first numbers all its scenes, then chooses at most eight of them from the beginning, the middle and the end, and
-  tells each in one or two sentences (`explain_long`). Code puts them into the order of the hadith
-  and sends the story back once if its end is missing. The model always
-  gets the whole hadith: no part of a text is ever cut off, neither on the screen nor in a request.
+  model first numbers all its scenes, then puts all of them into at most eight chapters and tells each chapter in a few
+  short sentences (`explain_long`). So nobody is left out, neither the second of three men nor the end. Code puts the
+  steps into the order of the hadith, has a forgotten chapter told by itself, and divides long paragraphs. The model
+  always gets the whole hadith: no part of a text is ever cut off, neither on the screen nor in a request.
 - An explanation has to be easier than the translation. The model writes it as if for a child and names the hard
   words in it, and code puts their meaning behind the sentence in which they first come. An Urdu word that more than
   100 passages contain counts as known. The checker accepts such a meaning although no hadith states it.
