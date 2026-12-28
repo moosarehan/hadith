@@ -19,16 +19,22 @@ LONGEST_REST = 3600.0
 
 
 class Reranker(Protocol):
+    one_passage: bool  # score only the best fitting English passage of each hadith
+
     async def score(self, query: str, passages: Sequence[str]) -> list[float] | None:
         """One score per passage, or None when scores are unavailable."""
 
 
 class NoReranker:
+    one_passage = False
+
     async def score(self, query: str, passages: Sequence[str]) -> list[float] | None:
         return None
 
 
 class NvidiaReranker:
+    one_passage = False
+
     def __init__(
         self,
         http: NvidiaHttp,
