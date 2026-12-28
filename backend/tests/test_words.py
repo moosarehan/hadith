@@ -54,6 +54,8 @@ def test_a_word_that_only_looks_alike_is_found(roman, urdu):
     # Endings, names and words that no list knows
     ("تصویروں کی چنگاریاں ابوذر اور ابوقلابہ نے ۱۰ بار دیکھیں۔", "Tasveeron ki chingariyan Abu Zar aur Abu Qalaba ne 10 baar dekhein."),
     ("fatwa نہیں", "Fatwa nahi"),
+    ("خائن اور نائب کو فائدہ نہیں۔", "Khain aur naib ko faida nahi."),
+    ("راندے ہوئے شیطان نے غصہ نگلا، وہ نگلتا ہے", "Raande hue shaitan ne ghussa nigla, woh nigalta hai"),
 ])  # fmt: skip
 def test_urdu_is_spelled_in_latin_letters(urdu, roman):
     assert romanize(urdu) == roman
@@ -181,3 +183,4 @@ def test_words_that_no_hadith_contains_are_found():
     hadith = "آپ نے فرمایا: ایک عورت کو بلیوں کی وجہ سے عذاب ہوا۔"
     assert words.new_words("عورت کو ایک بلی کی وجہ سے عذاب ہوا۔", [hadith, None]) == []
     assert words.new_words("نبی ﷺ نے فرمایا کہ عورت کو کتے کی وجہ سے عذاب ہوا۔", [hadith]) == ["نبی", "کتے"]
+    assert words.new_words("ایک عورت کو باندھنے والی کہا، یعنی عذاب ہوا۔", [hadith]) == ["باندھنے", "کہا"]  # not والی, which only joins
