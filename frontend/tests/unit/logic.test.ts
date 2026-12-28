@@ -130,10 +130,16 @@ describe("rows of an answer", () => {
     const answer = answerFor("patience");
     const [first] = answer.answer;
     const { rows, loose } = rowsOf({ ...answer, answer: [{ text: "[LOOSE]", citations: ["internal:nowhere:1"] }, { text: first?.text ?? "", citations: ["internal:ibnmajah:3", "internal:ibnmajah:3"] }] });
-    expect(ids(rows)).toEqual(["internal:ibnmajah:3", "internal:bukhari:1", "internal:abudawud:1"]);
-    expect(rows.map(({ cited }) => cited)).toEqual([true, false, false]);
-    expect(rows[0]?.notes[0]?.rows).toEqual([0]);
+    expect(ids(rows)).toEqual(["internal:bukhari:1", "internal:abudawud:1", "internal:ibnmajah:3"]);
+    expect(rows.map(({ cited }) => cited)).toEqual([false, false, true]);
+    expect(rows[2]?.notes[0]?.rows).toEqual([2]);
     expect(loose).toEqual(["[LOOSE]"]);
+  });
+  it("a hadith without a note keeps its place", () => {
+    const answer = answerFor("patience");
+    const { rows } = rowsOf({ ...answer, answer: [{ text: "[SECOND]", citations: ["internal:abudawud:1"] }, { text: "[THIRD]", citations: ["internal:ibnmajah:3"] }] });
+    expect(ids(rows)).toEqual(["internal:bukhari:1", "internal:abudawud:1", "internal:ibnmajah:3"]);
+    expect(rows.map(({ notes }) => notes.flatMap((note) => note.rows))).toEqual([[], [1], [2]]);
   });
 });
 
