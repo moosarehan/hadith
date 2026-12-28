@@ -10,13 +10,22 @@ from app.graph.evidence import for_prompt
 from app.graph.state import ChatState, GraphDeps, asked, is_ruling
 from app.language import LANGUAGE_NAMES, foreign_words, in_urdu_letters, with_own_letters, written_language
 from app.llm.provider import StructuredOutputError
-from app.llm.schemas import MOST_STEPS, Draft, Explanation, LongExplanation, OwnWords, Repairs
+from app.llm.schemas import MOST_STEPS, Draft, Explanation, HardWord, LongExplanation, OwnWords, Repairs, Step
 
 _BROKEN_JSON = re.compile(r"""["'\s]*[}\]][\s,{}\[\]"']*$""")  # the model closed the wrong bracket
 # "..., references: [bukhari:3188, muslim:4538]." The website shows the hadiths beside each statement anyway.
 _REFERENCES = re.compile(r"""(?:[\s،,.۔]+[^\s،,.۔:()\[\]][^،,.۔:()\[\]]{0,40}:)?\s*
     [\[(]([^()\[\]\d]{2,40}\d+[a-z]?(?:\s*[,،;][^()\[\]\d]*\d+[a-z]?)*)\s*[\])][\s.۔।]*$""", re.VERBOSE)
 _FULL_STOP = {"ur": "۔", "hi": "।"}
+_SHORTER = " This was tried before. Write one or two short sentences, only with what is certain."
+_UNTOLD = (
+    "This is only a note in English. Tell it in the language of the answer, in one or two short sentences of"
+    " everyday words. Leave it out if other_statements tell it already."
+)
+_STRETCH = re.compile(r"\s*(?:\d+\s*[-–]\s*)?(\d+)\s*:\s*")  # "2-17: An angel healed all three men"
+_SENTENCE = re.compile(r"(?<=[.۔।!?؟])\s+")
+# "May Allah be pleased with him" is no word that a reader looks up.
+_BLESSING = re.compile(r"ﷺ|رضی اللہ|علیہ السلام|علیہا السلام|علیہ وسلم|रज़ि|रज़ि|अलैहि|peace be upon|pleased with", re.IGNORECASE)
 MEANS = {
     "en": "\"{word}\" means {meaning}",
     "ur": "{word} کا مطلب ہے {meaning}",
@@ -39,7 +48,10 @@ MOST_PARTS = 6  # statements of an explanation
 # A story of so many words is told in steps. Without them the model wrote forty short sentences in a row,
 # and in so many the checker overlooks a wrong one.
 LONG, VERY_LONG = 250, 500
+WORDS_OF_A_SCENE, ENOUGH_SCENES = 100, 12  # a scene of a story has fewer words than that
+LONG_PART = 300  # letters; nobody reads a whole story in one paragraph
 COMMON = 100  # an Urdu word that so many hadiths have, such as sin, sword or orphan, needs no meaning
+SAME_EVENT = 0.6
 SAID_ALREADY = 0.75  # so much of the first step's words in the opening means that it repeats it
 NEAR_THE_END = 1  # the last scene is sometimes only a remark
 SCHEMAS = {"explain": Explanation, "explain_long": LongExplanation}
@@ -57,8 +69,10 @@ async def generate(state: ChatState, deps: GraphDeps) -> dict:
         limit = deps.settings.max_regenerations
         return {"draft": [], "regeneration_count": limit, "notices": [*state["notices"], "busy"]}
     used = [hadith_id for s in draft for hadith_id in s["hadith_ids"]]
+    # In a story "The leper refused" and "The bald man refused" are two things, though only one word differs.
+    story = _task(state, about(state)["particular_question"]) == "explain"
     update: dict = {
-        "draft": _without_repeats(draft),
+        "draft": _without_repeats(draft, 1 if story else SAID_BEFORE),
         "used_ids": list(dict.fromkeys(state["used_ids"] + used)),
         "regeneration_count": state["regeneration_count"] + bool(earlier),
     }
@@ -67,13 +81,13 @@ async def generate(state: ChatState, deps: GraphDeps) -> dict:
     return update
 
 
-def _without_repeats(statements: list[dict]) -> list[dict]:
-    """Leave out a statement whose words and hadiths are all in a longer or an earlier one."""
+def _without_repeats(statements: list[dict], share: float = SAID_BEFORE) -> list[dict]:
+    """Leave out a statement whose words, or this share of them, and hadiths are in a longer or an earlier one."""
     words = [set(re.findall(r"\w+", s["text"].casefold())) for s in statements]
     kept: list[int] = []
     for n in sorted(range(len(statements)), key=lambda n: -len(words[n])):
         if not any(
-            len(words[n] & words[other]) >= SAID_BEFORE * len(words[n])
+            len(words[n] & words[other]) >= share * len(words[n])
             and set(statements[n]["hadith_ids"]) <= set(statements[other]["hadith_ids"])
             for other in kept
         ):
@@ -99,6 +113,14 @@ def _task(state: ChatState, particular: bool) -> str:
     return "explain" if state["route"] == "exact_lookup" and not particular else "generate"
 
 
+def chances(state: ChatState, limit: int, only_some: bool) -> int:
+    """How often an answer may be written again.
+
+    Single statements of an explanation get one chance more: without the second of three men a story has a hole.
+    """
+    return limit + (only_some and _task(state, state["particular"]) == "explain")
+
+
 async def _write(state: ChatState, deps: GraphDeps) -> list[dict]:
     hadiths = await asyncio.to_thread(deps.store.get_many, state["evidence_ids"])
     language = written_language(state["language"])
@@ -121,41 +143,46 @@ async def _write(state: ChatState, deps: GraphDeps) -> list[dict]:
         data["feedback"] = state["verification"]["feedback"]
     try:
         draft = await deps.llm.structured(task, data, SCHEMAS.get(task, Draft))
-        check = {LongExplanation: _missing, Explanation: _still_hard}.get(type(draft))
-        if check and (problem := check(draft, language)):
-            told = [draft.opening, *(s.text for s in draft.steps)] if task == "explain_long" else [
-                s.text for s in draft.statements
-            ]  # fmt: skip
+        problem, told = "", []
+        if isinstance(draft, LongExplanation):
+            problem, told = _missing(draft, language, longest), [draft.opening, *(s.text for s in draft.steps)]
+        elif isinstance(draft, Explanation):
+            problem, told = _still_hard(draft), [s.text for s in draft.statements]
+        if problem:
             again = {"previous_statements": [{"text": text} for text in told], "feedback": problem}
             with suppress(AppError):  # then the first one is better than none
                 draft = await deps.llm.structured(task, data | again, type(draft))
     except StructuredOutputError:
         return []  # verify rejects an empty draft
     if isinstance(draft, LongExplanation):
-        statements = _in_order(draft, hadiths)
-    elif isinstance(draft, Explanation):
-        words = await asyncio.to_thread(lambda: deps.store.vocabulary)
-        count = partial(words.count, lang="ur") if language == "ur" else lambda word: 0
-        statements = _with_meanings(draft, language, count)
+        long_one = max(hadiths, key=_length)
+        draft.steps = await _with_forgotten(draft, long_one, language, deps)
+        statements = _paragraphs(_in_order(draft, hadiths))
     else:
         statements = [{"text": s.text, "hadith_ids": s.hadith_ids} for s in draft.statements]
+    if isinstance(draft, LongExplanation | Explanation):
+        words = await asyncio.to_thread(lambda: deps.store.vocabulary)
+        count = partial(words.count, lang="ur") if language == "ur" else lambda word: 0
+        statements = _with_meanings(statements, draft.hard_words, language, count)
     texts = [_without_references(s["text"], hadiths) for s in statements]
     texts = await _tidy(texts, language, state, deps)
     written = [s | {"text": text} for s, text in zip(statements, texts, strict=True)]
     return _joined(written, data.get("most_steps", MOST_PARTS)) if task in SCHEMAS else written
 
 
-def _with_meanings(draft: Explanation, language: str, count: Callable[[str], int]) -> list[dict]:
-    """The statements, each hard word explained right behind the first sentence that uses it."""
-    statements = [{"text": s.text.strip(), "hadith_ids": s.hadith_ids} for s in draft.statements]
+def _with_meanings(
+    statements: list[dict], hard_words: Sequence[HardWord], language: str, count: Callable[[str], int]
+) -> list[dict]:
+    """The statements, each hard word explained right behind the first one that uses it."""
+    statements = [s | {"text": s["text"].strip()} for s in statements]
     told: list[str] = []
-    for row in draft.hard_words:
+    for row in hard_words:
         word, meaning = row.word.strip(" .۔।\"'"), row.meaning.strip(" .۔।\"'")
         found = re.compile(rf"\b{re.escape(word)}\b", re.IGNORECASE)
         first = next((s for s in statements if word and found.search(s["text"])), None)
-        if first is None or not meaning or count(word) > COMMON:
+        if first is None or not meaning or _BLESSING.search(word) or count(word) > COMMON:
             continue
-        if _circular(word, meaning) or foreign_words(meaning, language):
+        if _circular(word, meaning) or foreign_words(f"{word} {meaning}", language):
             continue
         if any(_circular(word, known) for known in told):  # "deceiver" is explained, so "deception" is clear
             continue
@@ -168,13 +195,24 @@ def _with_meanings(draft: Explanation, language: str, count: Callable[[str], int
     return statements
 
 
+def _without_meaning(statement: dict, language: str) -> str:
+    """The text without the meanings of the words that the problem speaks about."""
+    word, stop = r"(?P<word>[^.۔।؟?!]+?)", "[.۔।]"
+    meaning = re.compile(rf"(?<={stop} )" + re.escape(MEANS[language]).replace(r"\{word\}", word).replace(
+        r"\{meaning\}", "[^.۔।]+") + stop)  # fmt: skip
+    for found in meaning.finditer(text := statement["text"]):
+        if found["word"].lower() in statement["problem"].lower():
+            text = text.replace(f" {found[0]}", "")
+    return text
+
+
 def _circular(word: str, meaning: str) -> bool:
     """"A deceiver is one who deceives": whoever does not know the word does not know its meaning either."""
     parts, others = ([w for w in re.findall(r"\w+", text.lower()) if len(w) > 2] for text in (word, meaning))
     return any(a.startswith(b) or b.startswith(a) for a in parts for b in others)
 
 
-def _still_hard(draft: Explanation, _language: str) -> str:
+def _still_hard(draft: Explanation) -> str:
     """What the writer of an explanation has to do again, or nothing."""
     rows = [row.word for row in draft.hard_words if _circular(row.word, row.meaning)]
     if not rows:
@@ -186,19 +224,77 @@ def _still_hard(draft: Explanation, _language: str) -> str:
     )
 
 
-def _missing(story: LongExplanation, language: str) -> str:
-    """What the writer of a story has to do again, or nothing."""
+def _missing(story: LongExplanation, language: str, words: int) -> str:
+    """What the writer of a story of so many words has to do again, or nothing."""
     texts = [story.opening, *(step.text for step in story.steps)]
     # After a long list of English scenes the model sometimes stays in English.
     if sum(len(foreign_words(text, language)) > SLIPS for text in texts) * 2 > len(texts):
         return f"The opening and the steps must be written in {LANGUAGE_NAMES[language]}."
-    told = max((step.scene for step in story.steps), default=0)
-    if told < len(story.scenes) - NEAR_THE_END:
-        return (
-            f"The end of the story is missing. Tell fewer scenes of the beginning, and add how it ends:"
-            f" {' '.join(story.scenes[-2:])}"
-        )
+    if len(story.scenes) < min(words / WORDS_OF_A_SCENE, ENOUGH_SCENES):
+        return "Your list of scenes is much too short. Go through the hadith sentence by sentence, to its very end."
     return ""
+
+
+def _same_event(one: str, other: str) -> bool:
+    """Whether two English notes share most of the words that matter."""
+    a, b = ({w[:5] for w in re.findall(r"[a-z]{4,}", text.lower())} for text in (one, other))
+    return len(a & b) >= SAME_EVENT * max(min(len(a), len(b)), 1)
+
+
+def _end(scenes: str) -> int:
+    """The last scene of "2-17", by which a chapter is known. 0 is no part of the story."""
+    return max(map(int, re.findall(r"\d+", scenes)), default=0)
+
+
+def _chapters(story: LongExplanation) -> dict[int, str]:
+    """The chapters by their last scenes. Scenes at the end that are in none of them become one more.
+
+    The model sometimes counts wrongly, and its last chapter tells the end although the number says otherwise.
+    Then the forgotten scenes come before it, and it is the one that goes to the last scene.
+    """
+    chapters = {_end(found[0]): _STRETCH.sub("", c) for c in story.chapters if (found := _STRETCH.match(c))}
+    last, most = max(chapters, default=0), len(story.scenes)
+    rest = story.scenes[last:]
+    if len(rest) <= NEAR_THE_END:
+        return chapters
+    while chapters and rest and _same_event(rest[-1], chapters[last]):
+        rest.pop()
+    if len(rest) < most - last:
+        chapters[most] = chapters.pop(last)
+        for step in story.steps:
+            if _end(step.scenes) == last:
+                step.scenes = str(most)
+    if rest:
+        chapters[last + len(rest)] = " ".join(rest)
+    return chapters
+
+
+async def _with_forgotten(story: LongExplanation, hadith: Hadith, language: str, deps: GraphDeps) -> list[Step]:
+    """The steps, with one for every chapter. The model now and then forgets one or stops before the end."""
+    chapters, steps = _chapters(story), story.steps
+    told = {_end(step.scenes) for step in steps}
+    rows = {n: chapter for n, chapter in chapters.items() if n not in told}
+    if not rows:
+        return steps
+    data = {
+        "question": "What happens in this story?",
+        "answer_language": LANGUAGE_NAMES[language],
+        "statements": [
+            {"statement": n, "text": chapter, "hadith_ids": [hadith.hadith_id], "problem": _UNTOLD}
+            for n, chapter in rows.items()
+        ],
+        "other_statements": [story.opening, *(step.text for step in steps)],
+        "hadiths": for_prompt([hadith]),
+    }
+    try:
+        result = await deps.llm.structured("repair", data, Repairs)
+    except AppError:
+        return steps
+    return steps + [
+        Step(scenes=str(s.statement), hadith_id=hadith.hadith_id, text=s.text)
+        for s in result.statements
+        if s.statement in rows and not any(_repeats(s.text, step.text) for step in steps)
+    ]
 
 
 def _repeats(text: str, said: str) -> bool:
@@ -208,16 +304,32 @@ def _repeats(text: str, said: str) -> bool:
 
 
 def _in_order(story: LongExplanation, hadiths: Sequence[Hadith]) -> list[dict]:
-    """The opening and then the steps in the order of the scenes. Other hadiths come after the long one."""
+    """The opening and then the steps in the order of the chapters. Other hadiths come after the long one."""
     longest = max(hadiths, key=_length).hadith_id
-    steps = sorted(story.steps, key=lambda step: (step.hadith_id != longest, step.scene))
-    if any(step.scene > 0 for step in steps):
-        # A step of the story without a scene is a remark of the model, such as "another report has more details".
-        steps = [step for step in steps if step.scene > 0 or step.hadith_id != longest]
+    steps = sorted(story.steps, key=lambda step: (_end(step.scenes) == 0, _end(step.scenes)))
+    if any(map(_end, (step.scenes for step in steps))):
+        # A step of the story without a chapter is a remark of the model, such as "another report has more details".
+        steps = [step for step in steps if _end(step.scenes) or step.hadith_id != longest]
     if len(steps) > 1 and _repeats(steps[0].text, story.opening):
         del steps[0]
-    told = [{"text": step.text, "hadith_ids": [step.hadith_id]} for step in steps]
+    known = {h.hadith_id for h in hadiths}  # now and then the model writes the id of a hadith that it remembers
+    told = [
+        {"text": step.text, "hadith_ids": [step.hadith_id if step.hadith_id in known else longest]} for step in steps
+    ]
     return [{"text": story.opening, "hadith_ids": [longest]}, *told]
+
+
+def _paragraphs(statements: list[dict]) -> list[dict]:
+    """The same sentences, a long statement in several ones. They are easier to read and to check."""
+    parts: list[dict] = []
+    for statement in statements:
+        texts = [""]
+        for sentence in _SENTENCE.split(statement["text"].strip()):
+            if texts[-1] and len(texts[-1]) + len(sentence) > LONG_PART:
+                texts.append("")
+            texts[-1] = f"{texts[-1]} {sentence}".strip()
+        parts += [statement | {"text": text} for text in texts]
+    return parts
 
 
 def _length(hadith: Hadith) -> int:
@@ -233,7 +345,11 @@ def _joined(statements: list[dict], most: int = MOST_PARTS) -> list[dict]:
     """
     parts: list[dict] = []
     for statement in statements:
-        alone = not parts or parts[-1]["hadith_ids"] != statement["hadith_ids"]
+        alone = (
+            not parts
+            or parts[-1]["hadith_ids"] != statement["hadith_ids"]
+            or len(parts[-1]["text"]) + len(statement["text"]) > LONG_PART
+        )
         if alone or not _GOES_ON.match(statement["text"]):
             parts.append(statement)
         else:
@@ -259,6 +375,9 @@ async def _repair(state: ChatState, deps: GraphDeps) -> list[dict]:
     draft = state["draft"]
     language = written_language(state["language"])
     failed = {n: s for n, s in enumerate(draft, start=1) if not s.get("checked")}
+    # If the check does not like the meaning of a word, the statement is right without it.
+    shorter = {n: text for n, s in failed.items() if (text := _without_meaning(s, language)) != s["text"]}
+    once_more = _SHORTER if state["regeneration_count"] else ""
     supplied = state["evidence_ids"]
     cited = [i for s in failed.values() for i in s["hadith_ids"] if i in supplied]
     hadiths = await asyncio.to_thread(deps.store.get_many, cited or supplied)
@@ -266,21 +385,23 @@ async def _repair(state: ChatState, deps: GraphDeps) -> list[dict]:
         "question": asked(state),
         "answer_language": LANGUAGE_NAMES[language],
         "statements": [
-            {"statement": n, "text": s["text"], "hadith_ids": s["hadith_ids"], "problem": s["problem"]}
+            {"statement": n, "text": s["text"], "hadith_ids": s["hadith_ids"], "problem": s["problem"] + once_more}
             for n, s in failed.items()
         ],
         "other_statements": [s["text"] for s in draft if s.get("checked")],
         "hadiths": for_prompt(hadiths),
     }
+    data["statements"] = [row for row in data["statements"] if row["statement"] not in shorter]
     try:
-        result = await deps.llm.structured("repair", data, Repairs)
+        result = await deps.llm.structured("repair", data, Repairs) if data["statements"] else Repairs(statements=[])
     except AppError:
         result = Repairs(statements=[])
-    repaired = [s for s in result.statements if s.statement in failed]
+    repaired = [s for s in result.statements if s.statement in failed and s.statement not in shorter]
     texts = await _tidy([s.text for s in repaired], language, state, deps)
     new = {
         s.statement: {"text": text, "hadith_ids": s.hadith_ids} for s, text in zip(repaired, texts, strict=True)
     }
+    new |= {n: {"text": text, "hadith_ids": failed[n]["hadith_ids"]} for n, text in shorter.items()}
     kept = {n: s for n, s in enumerate(draft, start=1) if s.get("checked")} | new
     return [kept[n] for n in sorted(kept)]
 
