@@ -1,7 +1,8 @@
 """Rank fusion and near-duplicate grouping. Pure functions."""
 
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
+from types import MappingProxyType
 
 
 def collapse(hadith_ids: Iterable[str], limit: int) -> list[str]:
@@ -23,14 +24,17 @@ def _shingles(text: str) -> set[tuple[str, ...]]:
     return {tuple(words[i : i + size]) for i in range(len(words) - size + 1)} if words else set()
 
 
-def group_near_duplicates(texts: dict[str, str], threshold: float) -> list[list[str]]:
-    """Group reports with strongly overlapping wording. Input order is ranking order."""
+def group_near_duplicates(
+    texts: dict[str, str], threshold: float, alike: Mapping[str, Collection[str]] = MappingProxyType({})
+) -> list[list[str]]:
+    """Group reports with strongly overlapping wording, or that `alike` calls the same. Input order is ranking order."""
     groups: list[tuple[set, list[str]]] = []
     for hadith_id, text in texts.items():
         shingles = _shingles(text)
         for leader, members in groups:
             union = len(leader | shingles)
-            if union and len(leader & shingles) / union >= threshold:
+            same = hadith_id in alike.get(members[0], ())
+            if same or union and len(leader & shingles) / union >= threshold:
                 members.append(hadith_id)
                 break
         else:
