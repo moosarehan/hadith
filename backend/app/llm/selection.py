@@ -67,10 +67,16 @@ def load_choice(settings: Settings) -> ModelChoice:
     by_task = {
         "grade_documents": [settings.llm_grading_model],
         "verify": settings.llm_checking_model,
-        "own_words": settings.llm_checking_model,  # the writer would only make the same slip again
-        # The writer chooses as well, but NVIDIA then refuses to let it write right after that. The first
-        # checking model refuses nearly every call.
-        "choose_hadiths": settings.llm_checking_model[-1:],
+        # It sees the objection of the checker, so it need not find the slip itself.
+        "judge_objections": [choice.primary, *settings.llm_checking_model[-1:]] if settings.llm_checking_model else [],
+        # The writer would only make the same slip again, and the first checking model thinks too long for one word.
+        "own_words": settings.llm_checking_model[::-1],
+        # Another model remembers other hadiths, and one of the two is usually quick. If it does not answer, the
+        # small one is asked, since the main model would only name the same ones again.
+        "recall_again": (*settings.llm_checking_model[-1:], settings.llm_grading_model),
+        # The main model chooses clearly better (eval/search.md), in about 2 seconds. The second checking model
+        # only helps out. The first one refuses nearly every call.
+        "choose_hadiths": [choice.primary, *settings.llm_checking_model[-1:]] if settings.llm_checking_model else [],
     }
     named = {task: tuple(filter(None, models)) for task, models in by_task.items()}
     return replace(choice, by_task={task: models for task, models in named.items() if models})
