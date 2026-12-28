@@ -46,13 +46,20 @@ QUICK_TIMEOUT = 45.0  # for a task that would reason but may not
 # same request is sent a second time, and whichever answers first is used. Nine of ten answers to the short
 # tasks are there by then, so the second request is rare.
 SECOND_REQUEST_AFTER = {
-    "contextualize": 6.0, "route": 6.0, "general_answer": 6.0, "rewrite_query": 6.0,
+    "contextualize": 6.0, "route": 6.0, "recall": 6.0, "recall_again": 12.0, "general_answer": 6.0, "rewrite_query": 6.0,
     "grade_documents": 6.0, "choose_hadiths": 3.0, "own_words": 4.0, "generate": 8.0, "explain": 8.0, "explain_long": 12.0, "translate": 8.0, "repair": 8.0,
 }  # fmt: skip
 LONGEST_WAIT = 12.0
 # Sometimes a model answers neither of the two. For everything but the text itself the next model is then asked
 # as well. The text has no equal second writer, so the main model gets a third request instead.
 OTHER_MODEL_AFTER = 10.0
+# Without this comparison the same saying is shown four times, and nobody waits for it longer than
+# LONGEST_CHOICE, so the next model must have its turn well before that.
+OTHER_CHOOSER_AFTER = 5.0
+# A model that did not answer in time is seldom quicker a minute later. For so long the other checking models are
+# asked before it, and if there is none left, the next one is asked sooner.
+SILENT_SECONDS = 180.0
+OTHER_AFTER_SILENCE = 4.0
 _THOUGHTS = re.compile(r"<think>.*?</think>", re.DOTALL)
 
 
@@ -70,10 +77,12 @@ class Task:
 TASKS = {
     "contextualize": Task(False, 20, 800),
     "route": Task(False, 20, 1000),
+    "recall": Task(False, 20, 1200),
+    "recall_again": Task(False, 25, 1200),
     "general_answer": Task(False, 30, 1500),
     "rewrite_query": Task(False, 20, 800),
     "grade_documents": Task(True, 120, 8000),
-    "choose_hadiths": Task(False, 15, 200),
+    "choose_hadiths": Task(False, 15, 300),
     "own_words": Task(False, 15, 400),
     "generate": Task(True, 120, 8000),
     "explain": Task(True, 120, 8000),
@@ -81,6 +90,7 @@ TASKS = {
     "translate": Task(True, 120, 8000),
     "repair": Task(True, 120, 8000),
     "verify": Task(True, 120, 8000, budget=250),
+    "judge_objections": Task(True, 60, 4000, budget=250),
 }
 
 
@@ -187,17 +197,22 @@ class LlmClient:
         self._resting_until: dict[str, float] = {}
         # How often in a row each model has refused. These rest only because they had too many calls.
         self._refused: dict[str, int] = {}
+        self._silent_until: dict[tuple[str, str], float] = {}  # by task, as a long answer takes longer
         self.gone: set[str] = set()
 
     async def structured(self, task: str, data: dict, schema: type[S]) -> S:
         """Ask the model for this task. The next one is asked only when it is down or refuses."""
-        own = self.choice.by_task.get(task, ())
+        now = time.monotonic()
+        # False sorts before True, and equal ones keep their order.
+        own = sorted(self.choice.by_task.get(task, ()), key=lambda m: self._silent_until.get((task, m), 0) > now)
         # The models that check may also help out with everything but the text itself.
         helpers = () if task in WRITING else self.choice.by_task.get("verify", ())
         wanted = (*own, self.choice.primary, self.choice.fallback, *helpers)
-        now = time.monotonic()
         known = [m for m in dict.fromkeys(filter(None, wanted)) if m not in self.gone]
         resting = [m for m in known if self._resting_until.get(m, 0) > now]
+        if task in WRITING and self._refused.get(self.choice.primary) == 1:
+            # It also chooses the hadiths. One refusal there is no reason to let a weaker model write the text.
+            resting = [m for m in resting if m != self.choice.primary]
         # A model that only refused may answer again by the time that the others have failed.
         usable = [m for m in known if m not in resting] + [m for m in resting if m in self._refused]
         asked: list[str] = []
@@ -206,11 +221,15 @@ class LlmClient:
 
         async def others() -> S:
             logger.info("%s %s gives no answer; asking the next model too", asked[-1], task)
+            self._silent_until[task, asked[-1]] = time.monotonic() + SILENT_SECONDS
             rest = [m for m in usable if m not in asked] or [m for m in usable if m != asked[-1]]
-            return await self._in_turn(task, data, schema, rest, [])
+            return await self._in_turn(task, data, schema, rest, asked)
 
+        wait = OTHER_CHOOSER_AFTER if task == "choose_hadiths" else OTHER_MODEL_AFTER
+        if self._silent_until.get((task, usable[0]), 0) > now:
+            wait = min(wait, OTHER_AFTER_SILENCE)
         return await first_answer(
-            lambda: self._in_turn(task, data, schema, usable, asked), others, OTHER_MODEL_AFTER
+            lambda: self._in_turn(task, data, schema, usable, asked), others, wait, min(2, len(usable) - 1)
         )
 
     async def _in_turn(
@@ -275,7 +294,7 @@ class LlmClient:
         self, method: str, model: str, task: str, data: dict, schema: type[S],
         patience: float | None = None,
     ) -> Completion:  # fmt: skip
-        system = load_prompt(task)
+        system = load_prompt(task.removesuffix("_again"))  # the same request to another model
         if method == "json":
             shape = json.dumps(schema.model_json_schema(), ensure_ascii=False)
             system += f"\n\nReply with one JSON object only, matching this JSON schema:\n{shape}"
