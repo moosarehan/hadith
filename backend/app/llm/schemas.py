@@ -41,7 +41,7 @@ class RouteDecision(BaseModel):
         json_schema_extra={
             "required": [
                 "meaning", "route", "topic_en", "topic_ur", "topic_ar", "modern",
-                "query_en", "query_ur", "asked_ar", "asked_en", "asked_ur", "other_hadiths",
+                "query_en", "query_ur", "asked_ar", "asked_en", "asked_ur",
             ]
         }
     )  # fmt: skip
@@ -58,12 +58,27 @@ class RouteDecision(BaseModel):
     asked_ar: str = Field("", description="the question as a Companion would have asked the Prophet")
     asked_en: str = Field("", description="the same sentence in English")
     asked_ur: str = Field("", description="the same sentence in Urdu script")
-    other_hadiths: list[KnownHadith] = Field(
-        default_factory=list, description="5 well-known hadiths that answer the question, to search for them"
-    )
     collections: list[Collection] = Field(default_factory=list)
     chapter: str = ""
     authenticity: list[Authenticity] = Field(default_factory=list)
+
+
+class RecalledHadith(KnownHadith):
+    model_config = ConfigDict(json_schema_extra={"required": ["side", "arabic", "english"]})
+
+    side: str = Field("", description="the side of the question that it answers, in 2 to 5 English words")
+
+
+class Recall(BaseModel):
+    """What a teacher would tell. It is only used to search: the answer comes from the stored texts alone."""
+
+    model_config = ConfigDict(json_schema_extra={"required": ["asks", "hadiths"]})
+
+    asks: str = Field("", description="the question in one short English sentence")
+    hadiths: list[RecalledHadith] = Field(
+        default_factory=list, description="10 different well-known hadiths, each for another side of the question",
+        json_schema_extra={"maxItems": 10},
+    )
 
 
 class GeneralAnswer(BaseModel):
@@ -98,11 +113,20 @@ class DocumentGrades(BaseModel):
 _AT_MOST: dict[str, JsonValue] = {"maxItems": 16}
 
 
+class Repeat(BaseModel):
+    """As a pair, since a bare list of repeats once took in twelve of sixteen hadiths about different sides of lying."""
+
+    hadith: int
+    same_as: int = Field(description="the hadith in best or also that says the very same")
+
+
 class BestHadiths(BaseModel):
     """Numbers of hadiths. Without a limit the model now and then goes on writing numbers without an end."""
 
-    repeats: list[int] = Field(
-        default_factory=list, description="they only say again what another one says", json_schema_extra=_AT_MOST
+    model_config = ConfigDict(json_schema_extra={"required": ["asked", "best", "also", "repeats", "other_subject"]})
+
+    asked: str = Field(
+        "", description="in at most 12 words: about whom or what the question asks, and what it wants to know"
     )
     best: list[int] = Field(
         description="they answer exactly the question, the most direct one first", json_schema_extra=_AT_MOST
@@ -110,6 +134,7 @@ class BestHadiths(BaseModel):
     also: list[int] = Field(
         default_factory=list, description="they answer a side of it", json_schema_extra=_AT_MOST
     )
+    repeats: list[Repeat] = Field(default_factory=list, json_schema_extra=_AT_MOST)
     other_subject: list[int] = Field(
         default_factory=list, description="all that are left: they are about something else", json_schema_extra=_AT_MOST
     )
@@ -146,24 +171,62 @@ class Draft(BaseModel):
     statements: list[Statement]
 
 
+class Answer(Draft):
+    """The notes make the model read the Arabic before it writes. Nobody else reads them."""
+
+    model_config = ConfigDict(json_schema_extra={"required": ["notes_in_english", "statements"]})
+
+    notes_in_english: str = Field(
+        "", description="one short English line for each hadith that is used: what its Arabic words say,"
+        " who does what to whom and why, and where a translation differs"
+    )
+    statements: list[Statement]
+
+
+class PointedAnswer(Draft):
+    """The answer to one thing about a shown hadith. Without the first fields the model tells the hadith again,
+
+    as if "envy is allowed for two men" were the reason why it is allowed.
+    """
+
+    model_config = ConfigDict(json_schema_extra={"required": ["wanted", "its_words", "told", "not_told", "statements"]})
+
+    wanted: str = Field("", description="in English: the one thing that the user wants to know, such as: the reason why")
+    its_words: str = Field(
+        "", description="in English: the words of the hadith that tell exactly this thing; empty if there are none"
+    )
+    told: bool = Field(True, description="do these words really tell it, more than the question says already?")
+    not_told: str = Field(
+        "", description="only if told is false: one sentence in the answer language, that the hadith does not tell this"
+    )
+    statements: list[Statement]
+
+
 class HardWord(BaseModel):
     word: str = Field(description="as it stands in the statements")
     meaning: str = Field(description="what it means, in 3 to 12 easy words of the answer language")
 
 
+class Picture(BaseModel):
+    """A figure of speech. Told to say what it means, the model listed it and then only repeated it in its statements."""
+
+    hadith_id: str
+    picture: str = Field(description="the comparison, gesture or figure of speech, in English")
+    stands_for: str = Field(description="what it tells the reader, in plain English")
+    in_easy_words: str = Field(
+        description="one or two short sentences in the answer language that say what is meant, without the picture itself"
+    )
+
+
 class Explanation(Draft):
-    """The first two fields make the model take the hadith apart before it writes. Nobody else reads them."""
+    """The first field makes the model take the hadith apart before it writes. Nobody else reads it."""
 
-    model_config = ConfigDict(json_schema_extra={"required": ["parts", "pictures", "statements", "hard_words"]})
+    model_config = ConfigDict(json_schema_extra={"required": ["parts_in_english", "pictures", "statements", "hard_words"]})
 
-    parts: str = Field(
+    parts_in_english: str = Field(
         "", description="what the hadith says, part by part in its order, in short English: '1. ... 2. ...'"
     )
-    pictures: str = Field(
-        "",
-        description="comparisons, gestures and figures of speech of the hadith,"
-        " as 'picture = what it tells the reader; ...', in English",
-    )
+    pictures: list[Picture] = Field(default_factory=list, json_schema_extra={"maxItems": 2})
     statements: list[Statement]
     # Told to explain words in passing, the model listed them and then forgot them. So code puts them in.
     hard_words: list[HardWord] = Field(default_factory=list, json_schema_extra={"maxItems": 2})
@@ -233,11 +296,15 @@ class WordCheck(BaseModel):
 
 class StatementCheck(BaseModel):
     model_config = ConfigDict(
-        json_schema_extra={"required": ["statement", "says", "new_words", "verdict", "correction", "helps"]}
+        json_schema_extra={"required": ["statement", "says", "arabic", "new_words", "verdict", "correction", "about", "helps"]}
     )
 
     statement: int = Field(description="the number of the statement")
     says: str = Field("", description="the statement in literal English, word by word, with its slips")
+    # Without this the checker trusts a loose translation and reads over an "if not" told the wrong way round.
+    arabic: str = Field(
+        "", description="the 3 to 12 Arabic words that decide whether the statement is right = their literal English"
+    )
     new_words: list[WordCheck] = Field(
         default_factory=list, description="one row for each of the new_words given with the statement"
     )
@@ -246,8 +313,32 @@ class StatementCheck(BaseModel):
         "", description="empty if right, else one full English sentence for the writer: which words of"
         " the statement are false and what the hadith says there"
     )
+    # Without these words "a sick man's sins are forgiven" passed for the reward of those who visit him.
+    about: str = Field(
+        "", description="in at most 12 words: whom or what the statement is about, and what it says of him or it"
+    )
     helps: bool = Field(True, description="does it help to answer the question?")
 
 
+class Objection(BaseModel):
+    model_config = ConfigDict(
+        json_schema_extra={"required": ["statement", "statement_says", "hadith_says", "verdict"]}
+    )
+
+    statement: int = Field(description="the number of the statement")
+    statement_says: str = Field("", description="what the statement says at the point of the objection, in literal English")
+    hadith_says: str = Field(
+        "", description="the 3 to 15 Arabic words of the hadith at this point = their literal English"
+    )
+    verdict: Literal["true_objection", "false_objection"]
+
+
+class Objections(BaseModel):
+    objections: list[Objection]
+
+
 class VerificationResult(BaseModel):
+    model_config = ConfigDict(json_schema_extra={"required": ["asked", "checks"]})
+
+    asked: str = Field("", description="in at most 12 words: about whom or what the question asks, and what it wants to know")
     checks: list[StatementCheck]
