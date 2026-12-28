@@ -49,7 +49,8 @@ class Settings(BaseSettings):
     qdrant_path: str = "data/qdrant"
     qdrant_url: str = "http://localhost:6333"
     qdrant_api_key: SecretStr = SecretStr("")
-    reranker: Literal["nvidia", "none"] = "nvidia"
+    # "local" runs RERANKER_MODEL on this computer from data/models (scripts/download_model.py).
+    reranker: Literal["nvidia", "local", "none"] = "nvidia"
     reranker_model: str = "nvidia/nemotron-3.5-rerank-8b"
     enabled_collections: CsvList = ["bukhari", "muslim"]
 
@@ -68,13 +69,16 @@ class Settings(BaseSettings):
     evidence_word_budget: int = Field(9000, ge=100)
     candidates_per_list: int = Field(50, ge=1)
     rrf_k: int = Field(30, ge=1)
-    rerank_candidates: int = Field(30, ge=1, le=512)
+    rerank_candidates: int = Field(60, ge=1, le=512)
     retrieval_top_k: int = Field(10, ge=1)
     # Hadiths that only the searches for the topic and its other sides found, added to the ones above.
     retrieval_more: int = Field(38, ge=0)
     # Graded in one request. Some short requests at once are faster than one long one.
     grading_batch: int = Field(12, ge=1)
     near_duplicate_threshold: float = Field(0.2, gt=0, le=1)
+    # The same saying through other narrators shares few Arabic words, but its translation means the same.
+    # Measured with multilingual-e5-small, whose scores are all high; another embedding model needs its own.
+    same_meaning_threshold: float = Field(0.95, gt=0, le=1)
 
     # Not named DATA_DIR: that variable is commonly set by unrelated programs.
     hadith_data_dir: Path = ROOT / "data"
@@ -129,6 +133,10 @@ class Settings(BaseSettings):
     @property
     def embedding_folder(self) -> Path:
         return self.hadith_data_dir / "models" / self.embedding_model.rsplit("/", 1)[-1]
+
+    @property
+    def reranker_folder(self) -> Path:
+        return self.hadith_data_dir / "models" / self.reranker_model.rsplit("/", 1)[-1]
 
     @property
     def hadith_db(self) -> Path:
