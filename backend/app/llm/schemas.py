@@ -170,45 +170,41 @@ class Explanation(Draft):
 
 
 class Step(BaseModel):
-    model_config = ConfigDict(json_schema_extra={"required": ["scene", "hadith_id", "text"]})
+    model_config = ConfigDict(json_schema_extra={"required": ["scenes", "hadith_id", "text"]})
 
-    scene: int = Field(description="the number of the scene that it tells")
+    # With a mere number the model counts on and writes a step for every scene, not one for every chapter.
+    scenes: str = Field(description="the scenes of the chapter that it tells, copied from chapters, such as 2-17")
     hadith_id: str
-    text: str = Field(min_length=1, description="this scene in the answer language, in one or two short easy sentences")
+    text: str = Field(min_length=1, description="this chapter in the answer language, in one to three short easy sentences")
 
 
 class LongExplanation(BaseModel):
-    """The explanation of a long story. Only the opening and the steps are read.
+    """The explanation of a long story. Only the opening, the steps and the hard words are read.
 
-    A model that writes at once tells every scene of the beginning and presses the end into one sentence. So it
-    first goes through the whole hadith and then chooses among numbers, which also tell the right order.
+    A model that writes at once tells every scene of the beginning and presses the end into one sentence. One that
+    chooses the scenes that matter leaves out the second of three men, or why somebody is punished at the end. So
+    it goes through the whole hadith first and puts all scenes into a few chapters.
     """
 
-    model_config = ConfigDict(json_schema_extra={"required": [
-        "scenes", "opening", "needed_of_the_beginning", "needed_of_the_middle", "needed_of_the_end", "steps",
-    ]})
+    model_config = ConfigDict(json_schema_extra={"required": ["scenes", "chapters", "opening", "steps", "hard_words"]})
 
     scenes: list[str] = Field(
         default_factory=list, json_schema_extra={"maxItems": 30},
         description="all scenes from the first to the very last one, in the order of the hadith, each as"
         " '<number>. <4 to 14 English words>'",
     )
+    chapters: list[str] = Field(
+        default_factory=list, json_schema_extra={"maxItems": MOST_STEPS - 1},
+        description="all scenes in 4 to 8 stretches, each as '<first scene>-<last scene>: <what happens in them, in"
+        " at most 30 English words>'; the last one ends with the last scene",
+    )
     opening: str = Field(
         min_length=1, description="one short sentence in the answer language: what the whole story is about"
     )
-    # Asked for one list, the model takes the first numbers or, told to begin at the end, the last ones.
-    needed_of_the_beginning: list[int] = Field(
-        default_factory=list, json_schema_extra={"maxItems": 2}, description="numbers of scenes: how it goes on after the opening"
-    )
-    needed_of_the_middle: list[int] = Field(
-        default_factory=list, json_schema_extra={"maxItems": 3}, description="what changes something"
-    )
-    needed_of_the_end: list[int] = Field(
-        default_factory=list, json_schema_extra={"maxItems": 3}, description="how it ends, the last scene among them"
-    )
     steps: list[Step] = Field(
-        json_schema_extra={"maxItems": MOST_STEPS + 2}, description="one step for each needed scene"
+        json_schema_extra={"maxItems": MOST_STEPS + 2}, description="one step for each chapter"
     )
+    hard_words: list[HardWord] = Field(default_factory=list, json_schema_extra={"maxItems": 4})
 
 
 class RepairedStatement(Statement):
