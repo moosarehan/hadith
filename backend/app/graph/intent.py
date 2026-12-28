@@ -74,6 +74,12 @@ LONG_WORD = 6  # letters; of shorter words, one letter more or less makes anothe
 _LONG_WISHES = tuple(word for word in _WISHES if len(word) >= LONG_WORD)
 
 # A yes-or-no question about one of these asks for a ruling.
+_REASON_OR_FACT = word_set(
+    "why kyun kyon kyu kiyun kiyu kiun kion kaun kon kab kahan kitna kitni kitne"
+    " کیوں کون کب کہاں کتنا کتنی کتنے لماذا متى أين क्यों क्यूं क्यूँ कौन कब कहाँ कहां कितना कितनी कितने"
+)
+_WHY = word_set("why kyun kyon kyu kiyun kiyu kiun kion کیوں لماذا क्यों क्यूं क्यूँ")
+_FIRST = word_set("who whom whose when where")  # further on they only join: "the man who ..."
 _YES_NO = word_set("is are am can may does do should must will kya kia کیا क्या هل")
 _RULING = word_set(
     "haram halal haraam halaal jaiz jayez najaiz allowed permissible permitted forbidden prohibited"
@@ -145,6 +151,16 @@ def asks_authenticity(text: str) -> bool:
 
 def names_chapter(text: str) -> bool:
     return bool(_words(text) & _CHAPTER)
+
+
+def asks_for_one_thing(text: str) -> bool:
+    """Why, who, when, where or how many: that wants an answer, also with "explain it in easy words" behind it."""
+    words = words_of(text)
+    return not _REASON_OR_FACT.isdisjoint(words) or bool(words) and words[0] in _FIRST
+
+
+def asks_why(text: str) -> bool:
+    return bool(_words(text) & _WHY)
 
 
 def asks_something_particular(text: str) -> bool:
