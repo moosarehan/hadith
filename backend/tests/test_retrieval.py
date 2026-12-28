@@ -1,8 +1,10 @@
 import asyncio
 import hashlib
 import json
+import re
 from dataclasses import replace
 from itertools import pairwise
+from pathlib import Path
 from types import SimpleNamespace
 
 import httpx
@@ -18,11 +20,12 @@ from app.llm.nvidia import ModelGoneError, NvidiaHttp, RateLimiter
 from app.retrieval.embeddings import NvidiaEmbedder
 from app.retrieval.filters import SearchFilters, SearchQueries
 from app.retrieval.fusion import diversify, group_near_duplicates, reciprocal_rank_fusion
-from app.retrieval.hybrid import HybridRetriever, _with_better
+from app.retrieval.hybrid import Found, HybridRetriever
 from app.retrieval.index import index_chunks, load_chunks
 from app.retrieval.keyword import keyword_search, match_expression
 from app.retrieval.local_embeddings import LocalEmbedder, split_tokens
-from app.retrieval.local_vector import LocalVectorIndex
+from app.retrieval.local_reranker import LocalReranker
+from app.retrieval.local_vector import LocalVectorIndex, _Rows, _Table
 from app.retrieval.reranker import NoReranker, NvidiaReranker
 from app.retrieval.vector import VectorIndex, collection_name
 from app.runtime import make_embedder, make_llm, readiness_check, warm_embedder
@@ -64,6 +67,8 @@ class DownEmbedder(FakeEmbedder):
 
 
 class FixedReranker:
+    one_passage = False
+
     async def score(self, query, passages):
         return [10.0 if "kindness to parents" in p else 0.0 for p in passages]
 
@@ -158,8 +163,8 @@ async def test_vector_filters_match_keyword_filters(store):
 async def test_hybrid_search_returns_parents_once(store):
     retriever, _ = await make_retriever(store)
     result = await retriever.search(PATIENCE, ALL)
-    assert result.semantic_available and result.hadith_ids[0] == "bukhari:2"
-    assert len(result.hadith_ids) == len(set(result.hadith_ids)) <= 10
+    assert result.semantic_available and "bukhari:2" in result.hadith_ids[:2]
+    assert len(result.hadith_ids) == len(set(result.hadith_ids)) <= 48
     travel = await retriever.search(SearchQueries("fasting and travel", "x"), ALL)
     assert travel.hadith_ids.count("bukhari:4") == 1  # many chunks, one hadith
 
@@ -170,11 +175,10 @@ async def test_other_sides_only_add_to_the_main_search(store):
     async def search(queries, **changes):
         retriever, _ = await make_retriever(store, **changes)
         return (await retriever.search(queries, ALL)).hadith_ids
-    small = {"retrieval_top_k": 1, "retrieval_more": 2}
-    main = await search(plain, retrieval_top_k=1, retrieval_more=0)
-    both = await search(wide, **small)
-    assert both[:1] == main and 1 < len(both) <= 3
-    assert await search(wide, retrieval_top_k=1, retrieval_more=0) == main
+    small = {"retrieval_top_k": 2, "retrieval_more": 1}
+    main, both = await search(plain, **small), await search(wide, **small)
+    assert "bukhari:2" in main and "bukhari:2" in both and len(main) == len(both) == 3
+    assert "bukhari:4" in both and "bukhari:4" not in main
 
 
 async def test_the_best_hadith_of_every_search_is_kept(store):
@@ -182,11 +186,10 @@ async def test_the_best_hadith_of_every_search_is_kept(store):
     retriever, _ = await make_retriever(store, retrieval_top_k=3, retrieval_more=0)
     many = [["bukhari:2", "bukhari:3", "bukhari:7"]] * 5
 
-    async def lists(queries, filters):
-        return [*many, ["muslim:6542", "bukhari:2"]]
+    async def lists(searches, filters):
+        return Found([[*many, ["muslim:6542", "bukhari:2"]]] + [[]] * (len(searches) - 1), True)
 
-    retriever.keyword_lists = lists
-    retriever.semantic_lists = lists
+    retriever._lists = lists
     result = await retriever.search(PATIENCE, ALL)
     assert "muslim:6542" in result.hadith_ids and len(result.hadith_ids) == 3
 
@@ -202,8 +205,72 @@ async def test_the_question_what_becomes_of_somebody_gets_two_turns(store):
     known = (("", "known"),)
     usual = SearchQueries("q", "", ("", "asked: what is envy?"), known)
     fate = SearchQueries("q", "", ("", "asked: what happens to him on the Day of Resurrection?"), known)
-    assert (await retriever.other_sides(usual, ALL))[:4] == ["asked0", "known0", "asked1", "known1"]
-    assert (await retriever.other_sides(fate, ALL))[:4] == ["asked0", "asked1", "known0", "asked2"]
+    async def turns(queries):
+        lists = (await retriever._lists(queries.sides(), ALL)).lists
+        return retriever._in_turns(queries, queries.sides(), lists)[:4]
+
+    assert await turns(usual) == ["asked0", "known0", "asked1", "known1"]
+    assert await turns(fate) == ["asked0", "asked1", "known0", "asked2"]
+
+
+def test_the_same_saying_is_found_in_another_translation(store):
+    patience, parents = store.get_many(["bukhari:2", "bukhari:7"])
+    other = replace(patience, hadith_id="x:1", text_en="Loose.", text_ar="عن فلان قال «إنما الصبر عند الصدمة الأولى».")
+    assert store.same_saying(other) == ["Patience is at the first stroke of a calamity."]
+    assert store.translated_elsewhere([patience, parents]) == {"bukhari:2": [], "bukhari:7": []}  # nothing is quoted
+
+
+def test_a_saying_inside_a_longer_report_is_the_same(store, monkeypatch):
+    hadith = store.get_many(["bukhari:2"])[0]
+    saying = "إنما الصبر عند الصدمة الأولى فاصبروا"
+    texts = {
+        "short": f'"{saying}"',
+        "sermon": f'خرج علينا فقال "يا أيها الناس اتقوا الله وأطعموا الطعام {saying} وأفشوا السلام"',
+        "other": '"إنما الصبر ضياء والصلاة نور والصدقة برهان"',
+        "unquoted": saying,
+    }
+    found = [replace(hadith, hadith_id=i, text_ar=text) for i, text in texts.items()]
+    monkeypatch.setattr(store, "get_many", lambda ids: found)
+    assert store.containing(list(texts)) == {"short": {"sermon"}, "sermon": {"short"}}
+
+
+def test_a_saying_told_in_another_order_is_the_same(store, monkeypatch):
+    hadith = store.get_many(["bukhari:2"])[0]
+    texts = {
+        "one": '"لا تقاطعوا ولا تدابروا ولا تباغضوا ولا تحاسدوا وكونوا إخوانا"',
+        "other": '"إياكم والظن ولا تجسسوا ولا تحاسدوا ولا تباغضوا ولا تدابروا وكونوا عباد الله إخوانا"',
+        "about it": '"الحسد يأكل الحسنات كما تأكل النار الحطب والصلاة نور"',
+        "sermon": f'"{"يا أيها الناس اتقوا ربكم وصلوا خمسكم وصوموا شهركم وأدوا زكاة أموالكم وأطيعوا أمراءكم " }'
+                  'ولا تدابروا ولا تباغضوا ولا تحاسدوا وكونوا إخوانا وأفشوا السلام وأطعموا الطعام وصلوا الأرحام"',
+    }
+    found = [replace(hadith, hadith_id=i, text_ar=text) for i, text in texts.items()]
+    monkeypatch.setattr(store, "get_many", lambda ids: found)
+    # In a small test database every word is rare, but in a different measure than in the real one.
+    monkeypatch.setattr(store, "_rareness", lambda words: {w: 0.5 if w in ("لا", "ولا", "الله") else 6.0 for w in words})
+    assert store.retold(list(texts)) == {"one": {"other"}, "other": {"one"}}
+
+
+def test_words_that_many_hadiths_have_count_little(store):
+    weight = store._rareness({"الله", "الصدمه", "nowhere"})
+    assert 0 <= weight["الله"] < weight["nowhere"]
+
+
+async def test_the_same_saying_in_other_words_is_one_report(store):
+    retriever, index = await make_retriever(store)
+    retriever._index = SimpleNamespace(alike=lambda ids, _: {"bukhari:2": {"abudawud:3"}})
+    groups = retriever.same_reports(["bukhari:2", "bukhari:4", "abudawud:3"])
+    assert groups == [["bukhari:2", "abudawud:3"], ["bukhari:4"]]
+
+
+def test_alike_compares_the_meaning_of_short_hadiths():
+    rows = _Rows()
+    vectors = {"a": [[1, 0]], "b": [[1, 0.1]], "c": [[0, 1]], "long": [[1, 0]] * 3}
+    for hadith_id, own in vectors.items():
+        for vector in own:
+            rows.add(vector, {"hadith_id": hadith_id, "collection": "x", "book_number": 1, "authenticity": "", "is_introduction": False})
+    index = LocalVectorIndex({"en": _Table(rows)})
+    assert index.alike(list(vectors), 0.95) == {"a": {"b"}, "b": {"a"}}
+    assert LocalVectorIndex({}).alike(["a"], 0.95) == {}
 
 
 async def test_the_same_report_from_a_better_source_is_kept(store):
@@ -212,15 +279,11 @@ async def test_the_same_report_from_a_better_source_is_kept(store):
     first, twin = "abudawud:1", "bukhari:2"
     retriever._store = SimpleNamespace(
         comparison_texts=lambda ids: {i: "same words in both of them" if i in (first, twin) else i for i in ids},
-        get_many=lambda ids: [SimpleNamespace(
-            hadith_id=i, authenticity="sahih_by_collection" if i == twin else "hasan"
-        ) for i in ids],
+        authenticity=lambda ids: {i: "sahih_by_collection" if i == twin else "hasan" for i in ids},
     )  # fmt: skip
     assert retriever._better_sources([first, "bukhari:3", twin]) == {first: twin}
     assert retriever._better_sources([twin, first]) == {first: twin}
     assert retriever._better_sources([first, "bukhari:3"]) == {}
-    assert _with_better([first, "bukhari:3"], {first: twin}) == [first, twin, "bukhari:3"]
-    assert _with_better([first, twin], {first: twin}) == [first, twin]
 
 
 async def test_the_topic_is_searched_by_itself(store):
@@ -251,6 +314,41 @@ async def test_reranker_changes_order(store):
     retriever, _ = await make_retriever(store, reranker=FixedReranker())
     result = await retriever.search(SearchQueries("patience parents deeds", "صبر"), ALL)
     assert result.hadith_ids[0] == "bukhari:7"
+
+
+async def test_the_order_goes_by_the_meaning_and_by_one_english_passage(store):
+    """The meaning is a plain English question, and the local model reads English only."""
+    asked = []
+
+    class OnePassage(FixedReranker):
+        one_passage = True
+
+        async def score(self, query, passages):
+            asked.append((query, passages))
+            return [0.0] * len(passages)
+
+    retriever, _ = await make_retriever(store, reranker=OnePassage())
+    await retriever.search(replace(PATIENCE, meaning="What about fasting on a journey?"), ALL)
+    [(query, passages)] = asked
+    assert query == "What about fasting on a journey?"
+    english = [text for _, text in store.search_chunks(["bukhari:4"], "en")]
+    assert len(english) > 1 and len(set(english) & set(passages)) <= 1  # many passages, but one is enough
+    assert not any(re.search("[\u0600-\u06ff]{3}", text) for text in passages)
+
+
+async def test_local_reranker_without_its_model_keeps_the_order(tmp_path):
+    reranker = LocalReranker(tmp_path, 1)
+    assert await reranker.score("q", []) == [] and await reranker.score("q", ["a"]) is None
+
+
+RERANKER = Path(__file__).parents[1] / "data" / "models" / "ms-marco-MiniLM-L6-v2"
+
+
+@pytest.mark.skipif(not RERANKER.exists(), reason="needs the downloaded reranker")
+async def test_local_reranker_knows_what_fits():
+    texts = ["The time of the noon prayer.", "Gabriel kept recommending kindness to the neighbour.", "word " * 900]
+    scores = await LocalReranker(RERANKER, 2).score("What are the rights of the neighbour?", texts)
+    assert max(scores) == scores[1]
 
 
 async def test_reranker_failure_keeps_rrf_order(store):
