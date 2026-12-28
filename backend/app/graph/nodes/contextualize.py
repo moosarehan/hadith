@@ -4,7 +4,7 @@ import asyncio
 
 from app.corpus.citations import parse_references
 from app.errors import AppError
-from app.graph.intent import asks_authenticity, asks_something_particular, wants_text_only
+from app.graph.intent import asks_authenticity, asks_for_one_thing, asks_something_particular, wants_text_only
 from app.graph.memory import CARRIED, Memory, Target, Turn, find_target, named_places, recall
 from app.graph.state import ChatState, GraphDeps
 from app.language import foreign_words
@@ -101,6 +101,8 @@ async def _ask_model(state: ChatState, deps: GraphDeps, memory: Memory) -> dict:
         # The stored grades answer a question about authenticity. The model never judges it.
         update["explain"] = not wants_text_only(question) and not asks_authenticity(question)
         # The model knows the words that the lists of code lack.
-        explanation = result.asks_for == "explanation" and update["explain"]
+        explanation = (
+            result.asks_for == "explanation" and update["explain"] and not asks_for_one_thing(question)
+        )
         update["particular"] = not explanation and asks_something_particular(question)
     return update
