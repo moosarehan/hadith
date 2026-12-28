@@ -21,6 +21,7 @@ from app.retrieval.vector import CHUNKS_PER_HADITH, collection_name
 logger = logging.getLogger(__name__)
 _PAGE = 2000
 _NO_BOOK = -1
+SHORT = 2  # passages
 
 
 @dataclass
@@ -52,6 +53,9 @@ class _Table:
         self.collections = np.array(rows.collections)
         self.books = np.array(rows.books)
         self.authenticity = np.array(rows.authenticity)
+        self.rows_of: dict[str, list[int]] = {}
+        for row, hadith_id in enumerate(rows.hadith_ids):
+            self.rows_of.setdefault(hadith_id, []).append(row)
         self.searchable = ~np.array(rows.introduction) & (self.authenticity != "mawdu")
 
     def allowed(self, filters: SearchFilters) -> np.ndarray:
@@ -108,6 +112,20 @@ class LocalVectorIndex:
         """Read every vector, which brings them back from the page file in order."""
         for table in self._tables.values():
             table.matrix.max()
+
+    def alike(self, hadith_ids: Sequence[str], threshold: float) -> dict[str, set[str]]:
+        table = self._tables.get("en")
+        rows = [(i, table.rows_of.get(i, [])) for i in hadith_ids] if table else []
+        # Parts of two long stories can sound the same although the stories do not.
+        owners = [(i, row) for i, own in rows if len(own) <= SHORT for row in own]
+        if table is None or not owners:
+            return {}
+        vectors = table.matrix[[row for _, row in owners]]
+        found: dict[str, set[str]] = {}
+        for a, b in zip(*np.nonzero(vectors @ vectors.T >= threshold), strict=True):
+            if owners[a][0] != owners[b][0]:
+                found.setdefault(owners[a][0], set()).add(owners[b][0])
+        return found
 
     async def count(self, collections: Sequence[str]) -> int:
         return sum(
