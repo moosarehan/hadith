@@ -26,6 +26,11 @@ _LITTLE_WORDS = frozenset(
     " agar phir par per dena dene lena lene batao bataen batayen bataiye dikhao sakta sakti sakte chahiye"
     " hadith hadees hadis ahadith ahadees the and for with about what".split()
 )
+# They only join a sentence. A checker took the "والی" of "a woman who imitates men" for a guardian.
+JOINING_WORDS = frozenset(
+    "والا والی والے والوں والیاں جیسے جیسا جیسی بلکہ حالانکہ کیونکہ چونکہ یعنی مطلب تاکہ لیے لئے ہوگا ہوگی ہوتا ہوتی ہوتے ہوئے ہوئی"
+    " رہا رہی رہے گیا گئی گئے سکتا سکتی سکتے جاتا جاتی جاتے".split()
+)
 _LOOSE = {
     "ب": "b", "پ": "p", "ت": "t", "ٹ": "t", "ط": "t", "ث": "st", "ج": "j", "چ": "C", "خ": "K", "د": "d",
     "ڈ": "d", "ذ": "zd", "ر": "r", "ڑ": "rd", "ز": "z", "ژ": "z", "س": "s", "ش": "S", "ص": "s", "ض": "zd",
@@ -144,13 +149,13 @@ class Vocabulary:
         """The words of an Urdu text that stand in none of the Urdu passages, in whatever form.
 
         A wrong word in a retold hadith is nearly always one of them. Words that are common in all
-        hadiths are left out.
+        hadiths are left out, and those that only join a sentence.
         """
         there = {word for passage in passages for word in _words_of(passage or "")}
         there |= {form for word in there for form in _urdu_forms(word)}
         return [
             word for word in dict.fromkeys(_words_of(text))
-            if len(word) > 2 and self._counts["ur"].get(word, 0) <= COMMON and there.isdisjoint(_urdu_forms(word))
+            if len(word) > 2 and word not in JOINING_WORDS and self._counts["ur"].get(word, 0) <= COMMON and there.isdisjoint(_urdu_forms(word))
         ]  # fmt: skip
 
     def corrected(self, text: str) -> str:
