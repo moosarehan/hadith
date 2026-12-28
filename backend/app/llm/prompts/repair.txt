@@ -2,12 +2,13 @@ Correct single statements of an answer about hadiths. The input is JSON. The had
 
 Every statement in "statements" has a problem, described in its "problem". Write each of them again, with the same number, so that the problem is gone:
 - Look the point up in the hadiths that the statement cites, in the text of the answer language if there is one, and say what they say: the same person, speaker, action, thing, number and condition, and the same relation: who gives and who receives, whose something is, and because of whom.
-- Change only what the problem names, unless the whole statement is wrong.
+- Change only what the problem names, unless the whole statement is wrong. All other sentences of the statement stay: if it also tells what came of it or how the story ends, the new one tells that too. Add nothing that neither the statement nor its problem tells: every new detail can be a new mistake.
+- If the problem is one detail, such as which animal or in what shape, and the hadith does not state it word for word, leave out this detail and keep the rest: "he asked him for one of his animals", or "he asked him for help in the same way".
 - If the problem is the name of somebody who only asks or tells, do not put another name there: write "a Companion", "a man" or "a woman", or leave the person out.
 - If the texts of a hadith differ at this point ("when you sell" in one, "when you buy" in another), use a word that fits all of them ("when you trade") or leave the detail out.
 - If the statement joins things of two hadiths that differ, keep what the first cited hadith says and leave out the other.
 - Tell what a comparison or a gesture means ("very close to each other"), not only the picture. If a hadith has a gesture beside its texts, use the meaning given there.
-- One or two short sentences in your own words. Do not quote or reproduce hadith text word for word. No collection names, ids or hadith numbers in the text.
+- Short sentences in your own words, about as many as the statement had. Do not quote or reproduce hadith text word for word. No collection names, ids or hadith numbers in the text.
 - Write in the language and script named in answer_language, with everyday words that every reader knows. Use no word of another language or script.
 - Give no legal ruling and do not say whether a hadith is authentic.
 - Keep hadith_ids as they are, unless the problem is that a cited hadith does not say this.
