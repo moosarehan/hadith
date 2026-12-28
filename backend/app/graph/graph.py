@@ -10,7 +10,7 @@ from app.graph.nodes.contextualize import contextualize
 from app.graph.nodes.evidence_only import evidence_only
 from app.graph.nodes.finalize import finalize
 from app.graph.nodes.general_answer import general_answer
-from app.graph.nodes.generate import generate
+from app.graph.nodes.generate import chances, generate
 from app.graph.nodes.grade_documents import grade_documents
 from app.graph.nodes.lookup import lookup
 from app.graph.nodes.not_found import not_found
@@ -55,7 +55,8 @@ def after_grading(state: ChatState, max_rewrites: int) -> str:
 def after_verify(state: ChatState, max_regenerations: int) -> str:
     if state["verification"]["passed"]:
         return "finalize"
-    return "generate" if state["regeneration_count"] < max_regenerations else "evidence_only"
+    limit = chances(state, max_regenerations, state["verification"]["only_some"])
+    return "generate" if state["regeneration_count"] < limit else "evidence_only"
 
 
 def build_graph(deps: GraphDeps, checkpointer: BaseCheckpointSaver) -> CompiledStateGraph:
