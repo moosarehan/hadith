@@ -3,15 +3,15 @@
 import asyncio
 import logging
 
+from app.db.hadith_store import Hadith
 from app.errors import AppError
 from app.graph.evidence import ANSWERS, FEW, numbered, refine_evidence, word_count
 from app.graph.state import ChatState, GraphDeps, asked
 from app.llm.schemas import BestHadiths
 from app.notices import rests_only_on_weak, source_rank
-from app.retrieval.fusion import group_near_duplicates
 
 logger = logging.getLogger(__name__)
-LONGEST_CHOICE = 12.0  # seconds; if every model refuses, the grades have to do
+LONGEST_CHOICE = 20.0  # seconds; if every model refuses, the grades have to do
 COMPARED = 16  # whole hadiths in one request
 
 
@@ -24,17 +24,13 @@ async def _best(state: ChatState, deps: GraphDeps) -> tuple[list[str], list[str]
     supplication of the prayer for one before sleep. So a better one reads those that are left side by side.
     """
     kept = set(state["kept_ids"])
-    grade_of: dict[str, str] = {}
-    for grade in ANSWERS:
-        if len(grade_of) < FEW:  # with enough direct answers, a hadith that has another subject is not needed
-            graded = [r["hadith_id"] for r in state["document_grades"] if r["grade"] == grade]
-            grade_of |= dict.fromkeys((i for i in graded if i in kept), grade)
-    if len(grade_of) <= FEW:
+    grade_of = {
+        r["hadith_id"]: r["grade"]
+        for r in state["document_grades"] if r["grade"] in ANSWERS and r["hadith_id"] in kept
+    }  # fmt: skip
+    found = await asyncio.to_thread(_different, list(grade_of), grade_of, deps)
+    if len(found) <= FEW:
         return [], []
-    found = await asyncio.to_thread(deps.store.get_many, list(grade_of))
-    # Of two that say the same the first one is taken, and that should be the one from the best source.
-    found.sort(key=lambda h: (ANSWERS.index(grade_of[h.hadith_id]), source_rank(h)))
-    found = found[:COMPARED]
     try:
         async with asyncio.timeout(LONGEST_CHOICE):
             result = await deps.llm.structured(
@@ -44,8 +40,25 @@ async def _best(state: ChatState, deps: GraphDeps) -> tuple[list[str], list[str]
         logger.warning("the found hadiths could not be compared; using their grades")
         return [], []
     id_of = {n: hadith.hadith_id for n, hadith in enumerate(found, start=1)}
-    numbers = [n for n in dict.fromkeys(result.best + result.also) if n not in result.repeats]
+    numbers = list(dict.fromkeys(result.best + result.also))
+    for repeat in result.repeats:
+        if repeat.hadith in numbers and repeat.same_as in numbers and repeat.hadith != repeat.same_as:
+            numbers.remove(repeat.hadith)
     return [id_of[n] for n in numbers if n in id_of], [id_of[n] for n in result.other_subject if n in id_of]
+
+
+def _different(ids: list[str], grade_of: dict[str, str], deps: GraphDeps) -> list[Hadith]:
+    """Of every report one hadith, those with a direct answer first.
+
+    Five direct hadiths can be the same report five times. Counted as five, they kept out all other sides of the
+    topic, which the small model had only called relevant.
+    """
+    rank = {i: source_rank(kind) for i, kind in deps.store.authenticity(ids).items()}
+    groups = deps.retriever.same_reports(ids)
+    grade = {min(group, key=rank.__getitem__): min(ANSWERS.index(grade_of[i]) for i in group) for group in groups}
+    taken = sorted(grade, key=grade.__getitem__)[:COMPARED]  # equal ones stay in the order of the search
+    # Of two that say the same in other words the model takes the first one: that should have the best source.
+    return deps.store.get_many(sorted(taken, key=lambda i: (grade[i], rank[i])))
 
 
 def _choose(state: ChatState, deps: GraphDeps, best: list[str]) -> list[str]:
@@ -57,13 +70,8 @@ def _choose(state: ChatState, deps: GraphDeps, best: list[str]) -> list[str]:
     ids = [hadith_id for hadith_id, _ in grades]
     hadiths = deps.store.get_many(ids)
     counts = {h.hadith_id: word_count(h) for h in hadiths}
-    rank = {h.hadith_id: source_rank(h) for h in hadiths}
-    groups = [
-        sorted(group, key=rank.__getitem__)
-        for group in group_near_duplicates(
-            deps.store.comparison_texts(ids), deps.settings.near_duplicate_threshold
-        )
-    ]
+    rank = {h.hadith_id: source_rank(h.authenticity) for h in hadiths}
+    groups = [sorted(group, key=rank.__getitem__) for group in deps.retriever.same_reports(ids)]
     return refine_evidence(
         grades,
         groups,
